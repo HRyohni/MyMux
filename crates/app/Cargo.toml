@@ -22,3 +22,26 @@ uuid.workspace = true
 base64.workspace = true
 dirs.workspace = true
 tracing.workspace = true
+regex.workspace = true
+futures-channel = "0.3"
+futures-util = "0.3"
+pulldown-cmark = { version = "0.13", default-features = false }
+syntect = { version = "5", default-features = false, features = ["default-fancy"] }
+two-face = { version = "0.4", default-features = false, features = ["syntect-fancy"] }
+rusty-leveldb = "3"
+sys-locale = "0.3"
+arboard = { version = "3", default-features = false }
+rfd = "0.17"
+open = "5"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(windows)'.dependencies]
+tauri-winrt-notification = "0.7"
+windows-sys = { version = "0.60", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Storage_Xps",
+  "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
+] }

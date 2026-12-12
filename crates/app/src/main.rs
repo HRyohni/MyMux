@@ -18,6 +18,11 @@ const APP_CSS: &str = include_str!("../assets/app.css");
 const BRIDGE_JS: &str = include_str!("../assets/bridge.js");
 
 fn main() {
+    // `--user-data=<dir>` gives an install its own profile (a shortcut can't set env vars), so it
+    // runs next to another one; it becomes MYMUX_USER_DATA before any thread reads it.
+    if let Some(dir) = std::env::args().find_map(|a| a.strip_prefix("--user-data=").map(str::to_string)).filter(|d| !d.is_empty()) {
+        std::env::set_var("MYMUX_USER_DATA", dir);
+    }
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
     let _guard = rt.enter();
     if !platform::claim_instance(&rt) {

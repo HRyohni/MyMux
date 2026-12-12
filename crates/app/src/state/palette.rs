@@ -96,6 +96,7 @@ fn action_keywords(a: ActionId) -> &'static str {
         ActionId::Overview => "overview all conversations",
         ActionId::Inbox => "inbox waiting approvals permissions",
         ActionId::Palette => "command palette",
+        ActionId::Usage => "usage cost tokens spending dashboard",
     }
 }
 

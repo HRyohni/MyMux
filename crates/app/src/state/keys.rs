@@ -21,6 +21,7 @@ pub enum ActionId {
     Overview,
     Inbox,
     Palette,
+    Usage,
 }
 
 pub struct Action {
@@ -49,6 +50,7 @@ pub const ACTIONS: &[Action] = &[
     Action { id: ActionId::Settings, key: "settings", label: "Postavke", combo: "Ctrl+," },
     Action { id: ActionId::Inbox, key: "inbox", label: "Čeka tebe: odobrenja, pitanja i završeni razgovori", combo: "Ctrl+I" },
     Action { id: ActionId::Palette, key: "palette", label: "Paleta naredbi", combo: "Ctrl+K" },
+    Action { id: ActionId::Usage, key: "usage", label: "Potrošnja (zadnjih 30 dana)", combo: "Ctrl+Shift+U" },
 ];
 
 /// Action key -> combo.

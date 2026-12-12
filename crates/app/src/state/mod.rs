@@ -9,6 +9,7 @@ pub mod layout;
 pub mod palette;
 pub mod paths;
 pub mod reducer;
+pub mod schedule;
 pub mod settings;
 pub mod sizes;
 pub mod store;

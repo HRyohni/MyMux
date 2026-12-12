@@ -11,6 +11,7 @@ mod quick_ask;
 mod runtime;
 mod state;
 mod storage;
+mod terminal;
 mod ui;
 mod updater;
 

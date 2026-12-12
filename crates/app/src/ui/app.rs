@@ -17,6 +17,8 @@ use super::sidebar::{Sidebar, TuckStrip};
 use super::welcome::Welcome;
 use super::window_controls::{ResizeEdges, WindowControls, MAXIMIZED};
 use super::browser_panel::BROWSER_FIND;
+use super::side_panel::{show_side, SideTab};
+use super::usage_view::{UsageModal, USAGE_OPEN};
 use crate::actions::{ask_about, element_context, element_images, open_session, quote_selection, restore_workspace, send_quick_ask, session_defaults, toggle_pick};
 use crate::browser::{self, BrowserEvent};
 use crate::platform;
@@ -123,7 +125,8 @@ fn handle_agent(ev: AgentEvent) {
         }
         AgentEvent::LoginResolved { session_id, request_id } => STORE.write().resolve_login(&session_id, &request_id),
         AgentEvent::Error { session_id, error } => STORE.write().add_info(&session_id, error, InfoLevel::Error),
-        AgentEvent::BrowserActivity { session_id } => STORE.write().set_browser_open(&session_id, true),
+        // Claude uses the browser: show it, also when the side panel shows the terminal or the board.
+        AgentEvent::BrowserActivity { session_id } => show_side(&session_id, SideTab::Browser),
     }
 }
 
@@ -228,6 +231,10 @@ pub fn run_action(action: ActionId) {
         ActionId::Overview => st.overview_open = !st.overview_open,
         ActionId::Inbox => st.inbox_open = !st.inbox_open,
         ActionId::Palette => st.palette_open = !st.palette_open,
+        ActionId::Usage => {
+            let open = *USAGE_OPEN.peek();
+            *USAGE_OPEN.write() = !open;
+        }
     }
 }
 
@@ -334,6 +341,7 @@ fn handle_ui(msg: UiMsg) {
             if let Some(a) = crate::runtime::agent_opt() {
                 a.close_all();
             }
+            crate::terminal::kill_all();
             crate::updater::apply_staged(false);
             std::process::exit(0);
         }
@@ -565,6 +573,9 @@ pub fn App() -> Element {
         }
     });
 
+    // Scheduled prompts, for the life of the window (also while it sits in the tray).
+    use_future(super::schedules::run_scheduler);
+
     // Dev hooks first (their sessions own the initial pane), then the saved workspace.
     use_future(|| async {
         dev_hooks().await;
@@ -670,6 +681,7 @@ pub fn App() -> Element {
                     if let Some(a) = crate::runtime::agent_opt() {
                         a.close_all();
                     }
+                    crate::terminal::kill_all();
                 }
                 _ => {}
             }
@@ -729,6 +741,9 @@ pub fn App() -> Element {
             }
             if let Some((cwd, pane_id, mode)) = git_for {
                 GitModal { cwd, pane_id, mode, on_close: move |_| *GIT_FOR.write() = None }
+            }
+            if USAGE_OPEN() {
+                UsageModal {}
             }
             if show_guide {
                 Guide {}

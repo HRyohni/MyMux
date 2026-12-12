@@ -31,8 +31,12 @@ pub const TABS: &[(&str, &str)] = &[
     ("folders", "Zadano po mapama"),
     ("mcp", "MCP serveri"),
     ("rules", "Dopuštenja i hookovi"),
+    ("terminal", "Terminal"),
+    ("schedules", "Zakazano"),
+    ("obsidian", "Obsidian"),
     ("account", "Račun i potrošnja"),
     ("system", "Sustav"),
+    ("usage", "Potrošnja po danima"),
 ];
 
 const SELECT: &str = "bg-bg border border-border rounded-lg px-2.5 py-1.5 text-[13px] outline-none focus:border-border-strong";
@@ -1062,6 +1066,10 @@ pub fn SettingsModal(on_close: EventHandler<()>) -> Element {
                         "folders" => rsx! { super::folder_defaults::FolderDefaultsTab {} },
                         "rules" => rsx! { Rules { cwd: cwd.clone() } },
                         "system" => rsx! { super::system_settings::SystemSettings {} },
+                        "terminal" => rsx! { super::terminal_panel::TerminalSettings {} },
+                        "schedules" => rsx! { super::schedules::SchedulesSettings {} },
+                        "obsidian" => rsx! { super::kanban_panel::ObsidianSettings {} },
+                        "usage" => rsx! { super::usage_view::UsageDashboard {} },
                         _ => rsx! { Account { session_id: live.clone() } },
                     }
                 }

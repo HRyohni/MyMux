@@ -518,7 +518,12 @@ fn PaneTree(layout: Layout) -> Element {
                     "data-drop": "session:pane:{id}",
                     onmousedown: move |_| STORE.write().focus_pane(&pid),
                     if let Some(sid) = session_id {
-                        Chat { key: "{sid}", session_id: sid.clone(), pane_id: id.clone() }
+                        // A lead's pane shows the worker picked in its diagram, the diagram stays.
+                        if let Some(w) = super::team_panel::VIEWING.read().get(&sid).filter(|w| STORE.read().sessions.contains_key(*w)).cloned() {
+                            Chat { key: "{w}", session_id: w, pane_id: id.clone(), side: Some(sid.clone()) }
+                        } else {
+                            Chat { key: "{sid}", session_id: sid.clone(), pane_id: id.clone() }
+                        }
                     } else {
                         Welcome { key: "{id}", pane_id: id.clone() }
                     }

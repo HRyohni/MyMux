@@ -214,31 +214,12 @@ pub async fn open_lead(cwd: Option<String>) -> Result<SessionMeta> {
 
 /// Shows a worker's conversation next to its lead: in another pane of the group, else in a new
 /// split under the lead. A stopped worker is reopened from its transcript.
-pub async fn show_worker(team_id: &str, worker: &str) -> Result<()> {
-    let Some(team) = STORE.read().teams.get(team_id).cloned() else { return Ok(()) };
-    let Some(w) = team.worker(worker).cloned() else { return Ok(()) };
-    let open = STORE.read().sessions.contains_key(&w.session_id);
-    let on_screen = STORE.read().groups.iter().any(|g| crate::state::layout::pane_of_session(&g.layout, &w.session_id).is_some());
-    if open && on_screen {
-        STORE.write().show_session(&w.session_id);
-        return Ok(());
-    }
-    STORE.write().show_session(&team.lead_session);
-    let pane = {
-        let st = STORE.read();
-        let g = st.active();
-        crate::state::layout::leaves(&g.layout).into_iter().find(|l| l.session_id.as_deref() != Some(team.lead_session.as_str())).map(|l| l.id)
-    };
-    let pane = match pane {
-        Some(p) => p,
-        None => {
-            let lead_pane = STORE.read().focused_pane();
-            STORE.write().split_pane(&lead_pane, Dir::Vertical)
-        }
-    };
-    if open {
-        STORE.write().set_pane_session(&pane, Some(&w.session_id));
-        return Ok(());
+/// A worker's conversation, opened (listed only, not put in a pane) if it is not yet; its session id.
+pub async fn worker_session(team_id: &str, worker: &str) -> Result<Option<String>> {
+    let Some(team) = STORE.read().teams.get(team_id).cloned() else { return Ok(None) };
+    let Some(w) = team.worker(worker).cloned() else { return Ok(None) };
+    if STORE.read().sessions.contains_key(&w.session_id) {
+        return Ok(Some(w.session_id));
     }
     let opts = CreateSessionOptions {
         cwd: w.cwd.clone(),
@@ -250,7 +231,7 @@ pub async fn show_worker(team_id: &str, worker: &str) -> Result<()> {
         team: Some(mymux_core::team::TeamRole { team: team_id.into(), worker: Some(worker.into()) }),
         ..Default::default()
     };
-    open_session(Place::Pane(pane), opts, false).await.map(drop)
+    open_session(Place::Sidebar, opts, false).await.map(|m| Some(m.id))
 }
 
 const LAYOUTS_KEY: &str = "mymux.layouts";

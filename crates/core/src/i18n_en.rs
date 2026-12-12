@@ -1021,6 +1021,7 @@ pub(crate) static TEAM: &[(&str, &str)] = &[
     (r"Koga je voditelj pokrenuo, zaustavio i što im je rekao", r"Whom the lead started and stopped, and what it told them"),
     (r"Odluka nije poslana: {error}", r"Decision not sent: {error}"),
     (r"Otvori razgovor", r"Open conversation"),
+    (r"Natrag na razgovor voditelja", r"Back to the lead's conversation"),
     (r"Prekini voditelja i zaustavi i zatvori sve radnike", r"Interrupt the lead and stop and close all workers"),
     (r"Proširi na cijeli prozor", r"Expand to the whole window"),
     (r"Reci voditelju što treba napraviti; on pokreće radnike i ovdje vidiš njihovo stanje.", r"Tell the lead what needs doing; it starts workers and you see their state here."),

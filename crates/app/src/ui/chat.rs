@@ -199,7 +199,9 @@ fn message_window(items: &[Rc<ChatItem>], ids: Option<&(String, Option<String>)>
 }
 
 #[component]
-pub fn Chat(session_id: String, pane_id: String) -> Element {
+/// `side`: a lead whose pane shows one of its workers here; the side panel (team diagram) and
+/// its buttons stay the lead's.
+pub fn Chat(session_id: String, pane_id: String, #[props(default)] side: Option<String>) -> Element {
     let sid = session_id.clone();
     let session = use_memo({
         let sid = sid.clone();
@@ -317,14 +319,23 @@ pub fn Chat(session_id: String, pane_id: String) -> Element {
     };
 
     let (p1, p2, p3, p4, p5) = (pane_id.clone(), pane_id.clone(), pane_id.clone(), pane_id.clone(), pane_id.clone());
-    let (s1, s2) = (sid.clone(), sid.clone());
     let find_open = s.find_open;
-    let browser_open = s.browser_open;
-    let side_tab = SIDE_TABS.read().get(&sid).copied().unwrap_or_default();
-    let term_bottom = bottom_visible(&sid);
-    let term_on = term_bottom || (browser_open && side_tab == SideTab::Terminal && TERMS.read().get(&sid).is_some_and(|t| !t.tabs.is_empty()));
+    let viewing = side.is_some();
+    let side_sid = side.clone().unwrap_or_else(|| sid.clone());
+    let side_cwd = STORE.read().sessions.get(&side_sid).map(|x| x.meta.cwd.clone()).unwrap_or_else(|| meta.cwd.clone());
+    let browser_open = if viewing { STORE.read().sessions.get(&side_sid).is_some_and(|x| x.browser_open) } else { s.browser_open };
+    let (s1, s2) = (sid.clone(), side_sid.clone());
+    let side_tab = SIDE_TABS.read().get(&side_sid).copied().unwrap_or_default();
+    let term_bottom = bottom_visible(&side_sid);
+    let term_on = term_bottom || (browser_open && side_tab == SideTab::Terminal && TERMS.read().get(&side_sid).is_some_and(|t| !t.tabs.is_empty()));
     let kanban_on = browser_open && side_tab == SideTab::Kanban;
-    let (s3, s4, cwd3) = (sid.clone(), sid.clone(), meta.cwd.clone());
+    let (s3, s4, cwd3) = (side_sid.clone(), side_sid.clone(), side_cwd.clone());
+    let back_to_lead = {
+        let lead = side_sid.clone();
+        move |_| {
+            super::team_panel::VIEWING.write().remove(&lead);
+        }
+    };
 
     let chat_column = rsx! {
         if find_open {
@@ -398,6 +409,15 @@ pub fn Chat(session_id: String, pane_id: String) -> Element {
     rsx! {
         div { class: "flex-1 flex flex-col min-h-0",
             header { id: "{header_id}", class: "drag h-10 shrink-0 flex items-center gap-3 px-3 border-b border-border text-[12.5px] text-fg-muted select-none",
+                if viewing {
+                    button {
+                        class: "no-drag h-7 px-2 -ml-1 rounded-md flex items-center gap-1 text-[12px] text-accent hover:bg-bg-elev2 shrink-0",
+                        title: t("Natrag na razgovor voditelja"),
+                        onclick: back_to_lead,
+                        "← "
+                        {t("Voditelj")}
+                    }
+                }
                 span { class: "w-2 h-2 rounded-full shrink-0 {dot}" }
                 if let Some(r) = renaming() {
                     input {
@@ -532,11 +552,11 @@ pub fn Chat(session_id: String, pane_id: String) -> Element {
                                 min_a: 200.0,
                                 min_b: 120.0,
                                 first: chat_column,
-                                second: rsx! { TerminalPanel { key: "term-bottom-{sid}", session_id: sid.clone(), cwd: meta.cwd.clone() } },
+                                second: rsx! { TerminalPanel { key: "term-bottom-{side_sid}", session_id: side_sid.clone(), cwd: side_cwd.clone() } },
                                 show_second: term_bottom,
                             }
                         },
-                        second: rsx! { SidePanel { session_id: sid.clone(), cwd: meta.cwd.clone() } },
+                        second: rsx! { SidePanel { session_id: side_sid.clone(), cwd: side_cwd.clone() } },
                         show_second: browser_open,
                     }
             }

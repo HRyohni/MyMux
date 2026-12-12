@@ -4,7 +4,7 @@
 
 use super::common::{use_overlay, Icon};
 use super::icons;
-use crate::actions::{close_session, open_lead, save_team, show_worker};
+use crate::actions::{close_session, open_lead, save_team, worker_session};
 use crate::runtime::{agent, err_text, STORE};
 use crate::state::reducer::{now_ms, InfoLevel};
 use crate::state::team::{digest, edge_path, edges, layout, lead_timeline, tone, tool_calls, worker_timeline, Line, Tone, NODE_H};
@@ -25,6 +25,8 @@ const LIST: &str = r#"<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.0
 pub static TEAM_FULL: GlobalSignal<Option<String>> = Signal::global(|| None);
 /// Team id -> the node whose timeline is open.
 static SELECTED: GlobalSignal<HashMap<String, String>> = Signal::global(HashMap::new);
+/// Lead session -> the worker conversation its pane shows instead of the lead's (a click on a node).
+pub static VIEWING: GlobalSignal<HashMap<String, String>> = Signal::global(HashMap::new);
 /// Edges a message just travelled: (team, from, to, seq).
 static FLASH: GlobalSignal<Vec<(String, String, String, u64)>> = Signal::global(Vec::new);
 /// Dragged node positions by team.
@@ -99,6 +101,24 @@ fn select(team: &str, node: Option<&str>) {
         Some(n) => s.insert(team.to_string(), n.to_string()),
         None => s.remove(team),
     };
+}
+
+/// Shows `node`'s conversation in the lead's pane, left of the diagram (the lead's own for LEAD).
+fn view_node(team: &str, lead_session: &str, node: &str) {
+    if node == LEAD {
+        VIEWING.write().remove(lead_session);
+        return;
+    }
+    let (team, lead, node) = (team.to_string(), lead_session.to_string(), node.to_string());
+    spawn(async move {
+        match worker_session(&team, &node).await {
+            Ok(Some(sid)) => {
+                VIEWING.write().insert(lead, sid);
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!("worker not shown: {e:#}"),
+        }
+    });
 }
 
 fn clock(ms: i64) -> String {
@@ -196,6 +216,7 @@ fn TeamView(lead_session: String, full: bool) -> Element {
     let icon_btn = "w-6 h-6 rounded-md flex items-center justify-center text-fg-muted hover:text-fg hover:bg-bg-elev2";
     let t1 = tid.clone();
     let ls = lead_session.clone();
+    let ls0 = lead_session.clone();
     let diagram = rsx! {
         div {
             class: if selected.is_some() && !full { "shrink-0 max-h-[42%] min-h-[130px] overflow-y-auto overflow-x-hidden border-b border-border" } else { "flex-1 min-h-0 overflow-y-auto overflow-x-hidden" },
@@ -219,7 +240,14 @@ fn TeamView(lead_session: String, full: bool) -> Element {
             // Full window: the window's own buttons sit at the top right.
             div { class: if full { "h-10 shrink-0 flex items-center gap-1 pl-3 pr-[150px] border-b border-border bg-bg-elev" } else { "h-8 shrink-0 flex items-center gap-1 px-2 border-b border-border bg-bg-elev" },
                 Icon { svg: TEAM_ICON, size: 13, class: "text-fg-muted" }
-                button { class: "hover:text-fg text-fg-muted truncate", onclick: move |_| select(&t1, None), {t("Voditelj")} }
+                button {
+                    class: "hover:text-fg text-fg-muted truncate",
+                    onclick: move |_| {
+                        select(&t1, None);
+                        VIEWING.write().remove(&ls0);
+                    },
+                    {t("Voditelj")}
+                }
                 if let Some(c) = crumb.filter(|_| selected.as_deref() != Some(LEAD)) {
                     span { class: "text-fg-faint", "›" }
                     span { class: "truncate text-fg", "{c}" }
@@ -299,7 +327,7 @@ fn DiagramView(team: Team, width: f64, changed: Vec<String>, lead_session: Strin
     let flash = FLASH.read().iter().filter(|f| f.0 == tid).map(|f| (f.1.clone(), f.2.clone())).collect::<Vec<_>>();
     let selected = SELECTED.read().get(&tid).cloned();
     let finish = {
-        let tid = tid.clone();
+        let (tid, lead) = (tid.clone(), lead_session.clone());
         move |click: bool| {
             let Some((node, .., was_moved)) = drag.take() else { return };
             if was_moved {
@@ -311,7 +339,13 @@ fn DiagramView(team: Team, width: f64, changed: Vec<String>, lead_session: Strin
                 }
             } else if click {
                 let cur = SELECTED.peek().get(&tid).cloned();
-                select(&tid, if cur.as_deref() == Some(node.as_str()) { None } else { Some(&node) });
+                let again = cur.as_deref() == Some(node.as_str());
+                select(&tid, if again { None } else { Some(&node) });
+                // Beside the conversation the click also puts that agent's chat on the left;
+                // a second click goes back to the lead's.
+                if TEAM_FULL.peek().is_none() {
+                    view_node(&tid, &lead, if again { LEAD } else { &node });
+                }
             }
         }
     };
@@ -513,18 +547,14 @@ fn TimelineView(team: Team, node: String, full: bool) -> Element {
     let decision = worker.as_ref().and_then(|w| w.status.decision.clone().filter(|_| w.status.state == WorkState::NeedsDecision));
     let task = worker.as_ref().and_then(|w| team.task_of(&w.id).cloned());
     let (tid, nid, tid2) = (team.id.clone(), node.clone(), team.id.clone());
+    let lead_sid = team.lead_session.clone();
     let open = move |_| {
-        let (tid, nid, sid) = (tid.clone(), nid.clone(), session.clone());
+        let (tid, nid, lead) = (tid.clone(), nid.clone(), lead_sid.clone());
         if full {
             *TEAM_FULL.write() = None;
         }
-        spawn(async move {
-            if nid == LEAD {
-                STORE.write().show_session(&sid);
-            } else if let Err(e) = show_worker(&tid, &nid).await {
-                tracing::warn!("worker not shown: {e:#}");
-            }
-        });
+        STORE.write().show_session(&lead);
+        view_node(&tid, &lead, &nid);
     };
     rsx! {
         div { class: "flex-1 min-h-0 flex flex-col",
@@ -584,11 +614,14 @@ fn TimelineView(team: Team, node: String, full: bool) -> Element {
                     }
                 }
             }
+            // Beside the conversation the chat on the left already is this agent's.
+            if full {
             div { class: "shrink-0 px-3 py-1.5 border-t border-border flex items-center gap-2",
                 button { class: "h-7 px-2.5 rounded-md border border-border text-[12px] text-fg-muted hover:text-fg hover:bg-bg-elev2 flex items-center gap-1.5", onclick: open,
                     Icon { svg: icons::MESSAGE_SQUARE, size: 12 }
                     {t("Otvori razgovor")}
                 }
+            }
             }
         }
     }

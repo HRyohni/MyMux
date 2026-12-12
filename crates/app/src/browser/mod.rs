@@ -20,7 +20,7 @@ use dioxus::core::{spawn, spawn_forever};
 use host::{eval_result, Cmd, Host};
 use mymux_core::debug_log::DebugLog;
 use mymux_core::types::*;
-use mymux_core::{t, BrowserHost};
+use mymux_core::{t, tv, BrowserHost};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -47,6 +47,8 @@ pub enum BrowserEvent {
     Ask { session_id: String, text: String, title: String, url: String, quick_id: Option<String> },
     /// The user pointed at an element; a quick question from the pie goes along if one was chosen.
     Element { session_id: String, element: ElementRef, quick_id: Option<String> },
+    /// A short message for the panel (the "save login" result); `ok` false shows it as an error.
+    Notice { session_id: String, text: String, ok: bool },
 }
 
 /// Everything the main-thread task handles.
@@ -253,7 +255,65 @@ impl Browser {
             active_tab: active.id.clone(),
             zoom: active.zoom(),
             picking: sess.picking.is_some(),
+            login_form: login_offer(active),
         })
+    }
+
+    /// "Save login": asks the active tab's page for the user name and password in its login form
+    /// (or uses the login it last sent) and saves them under the site's name. The result arrives as
+    /// BrowserEvent::Notice.
+    pub fn save_login(&self, session_id: &str) {
+        let Some(tab) = self.with_active(session_id, |t| {
+            t.want_login.set(Some(std::time::Instant::now()));
+            t.eval("window.__mymux&&window.__mymux.login()");
+            t.id.clone()
+        }) else {
+            return;
+        };
+        // A page without our script (or a stuck one) never answers: fall back to what it sent before.
+        let (b, s) = (self.clone(), session_id.to_string());
+        spawn_forever(async move {
+            tokio::time::sleep(LOGIN_ANSWER).await;
+            if b.with_tab(&s, &tab, |t| t.want_login.take().is_some()) == Some(true) {
+                b.finish_login(&s, &tab, None);
+            }
+        });
+    }
+
+    /// Saves the login the page gave (`page`: its address, user name, password), or the one it sent
+    /// with its form before, and tells the panel how it went.
+    fn finish_login(&self, session: &str, tab: &str, page: Option<(String, String, String)>) {
+        let Some((url, seen)) = self.with_tab(session, tab, |t| {
+            let seen = t.seen.borrow().as_ref().filter(|l| l.fresh()).map(|l| (l.url.clone(), l.user.clone(), l.pass.clone()));
+            (t.url(), seen)
+        }) else {
+            return;
+        };
+        let origin = mymux_store::credentials::login_origin(&url);
+        let same_site = |u: &str| origin.is_some() && mymux_store::credentials::login_origin(u) == origin;
+        let found = match page {
+            Some(p) if !p.2.is_empty() => Some(p),
+            _ => seen.filter(|l| same_site(&l.0)),
+        };
+        let notice = |text: String, ok: bool| self.emit(BrowserEvent::Notice { session_id: session.to_string(), text, ok });
+        let Some((page_url, user, pass)) = found else {
+            return notice(t("Upiši lozinku u obrazac na stranici, pa klikni opet"), false);
+        };
+        if user.is_empty() {
+            return notice(t("Na stranici nema korisničkog imena: upiši ga, pa klikni opet"), false);
+        }
+        match mymux_store::credentials::save_site_login(&page_url, &user, &pass) {
+            Ok(name) => {
+                let key = tab::SeenLogin::key(&page_url, &user, &pass);
+                self.with_tab(session, tab, |t| {
+                    t.seen.borrow_mut().take();
+                    t.saved_login.set(key);
+                });
+                notice(tv("Prijava spremljena: {name}", &[("name", &name)]), true);
+            }
+            Err(e) => notice(format!("{e:#}"), false),
+        }
+        self.dirty(session);
     }
 
     /// Queued, not made here: creating a WebView2 inside a UI event handler (a click on "Google it")
@@ -702,6 +762,10 @@ impl Browser {
         let quick = str_of("quick").filter(|q| self.inner.quick.borrow().iter().any(|(id, _)| id == q));
         match msg.get("t").and_then(Value::as_str).unwrap_or("") {
             "hello" => {
+                // A new document: its script reports a login form again if it has one.
+                if self.with_tab(session, tab, |t| t.login.replace(false)) == Some(true) {
+                    self.dirty(session);
+                }
                 self.push_config(Some((session, tab)));
                 if msg.get("pdf").and_then(Value::as_bool) == Some(true) {
                     self.hook_pdf(session, tab);
@@ -727,6 +791,39 @@ impl Browser {
                         });
                     }
                     _ => {}
+                }
+            }
+            "login" => {
+                let on = msg.get("on").and_then(Value::as_bool) == Some(true);
+                if self.with_tab(session, tab, |t| t.login.replace(on) != on) == Some(true) {
+                    self.dirty(session);
+                }
+            }
+            "loginSeen" | "loginNow" => {
+                let (src, user, pass) = (str_of("src").unwrap_or_default(), str_of("user").unwrap_or_default(), str_of("pass").unwrap_or_default());
+                if msg["t"] == "loginNow" {
+                    let asked = self.with_tab(session, tab, |t| t.want_login.take().is_some_and(|at| at.elapsed() < LOGIN_ANSWER));
+                    if asked == Some(true) {
+                        self.finish_login(session, tab, Some((src, clip(&user, 500), pass)));
+                    }
+                } else if !pass.is_empty() && pass.len() <= 1000 {
+                    let user = clip(&user, 500);
+                    let key = tab::SeenLogin::key(&src, &user, &pass);
+                    let seen = tab::SeenLogin { url: src, user, pass, at: std::time::Instant::now() };
+                    let kept = self.with_tab(session, tab, |t| {
+                        let new = t.saved_login.get() != key;
+                        *t.seen.borrow_mut() = new.then_some(seen);
+                        new
+                    });
+                    if kept == Some(true) {
+                        self.dirty(session);
+                        // The button goes away again once the kept login is too old.
+                        let (b, s) = (self.clone(), session.to_string());
+                        spawn_forever(async move {
+                            tokio::time::sleep(tab::SeenLogin::KEEP).await;
+                            b.dirty(&s);
+                        });
+                    }
                 }
             }
             "pickEnd" => {
@@ -844,6 +941,16 @@ impl Browser {
             }
         }
     }
+}
+
+/// How long the page has to answer a click on "save login".
+const LOGIN_ANSWER: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Whether the "save login" button shows for a tab: its page has a login form, or sent one a moment
+/// ago from the same site, and logins of the site can be saved (https, or http on this machine).
+fn login_offer(tab: &Tab) -> bool {
+    let Some(origin) = mymux_store::credentials::login_origin(&tab.url()) else { return false };
+    tab.login.get() || tab.seen.borrow().as_ref().is_some_and(|l| l.fresh() && mymux_store::credentials::login_origin(&l.url).as_deref() == Some(&origin))
 }
 
 /// The real file behind a URL made for a document, so asks and element refs name the file.

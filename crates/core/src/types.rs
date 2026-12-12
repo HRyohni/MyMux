@@ -354,6 +354,9 @@ pub struct BrowserState {
     pub zoom: f64,
     /// The active tab is waiting for the user to point at an element.
     pub picking: bool,
+    /// The active tab shows a login form (or just sent one) whose login can be saved.
+    #[serde(default)]
+    pub login_form: bool,
 }
 
 /// What a page reports about the element the user pointed at.

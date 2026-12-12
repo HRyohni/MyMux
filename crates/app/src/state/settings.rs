@@ -1,9 +1,8 @@
 //! Persisted app settings (`mymux.settings`, same JSON as the Electron app).
 
 use super::keys::{default_keys, Keymap, ACTIONS};
-use crate::shims::{default_quick_asks, QuickAsk};
 use crate::storage;
-use mymux_core::i18n::Lang;
+use mymux_core::pie::{default_quick_asks, QuickAsk};
 use mymux_core::types::{EffortLevel, McpServers};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -60,14 +59,6 @@ impl Default for Settings {
 }
 
 const KEY: &str = "mymux.settings";
-
-pub fn lang_of(code: &str) -> Lang {
-    if code == "en" {
-        Lang::En
-    } else {
-        Lang::Hr
-    }
-}
 
 fn system_lang() -> String {
     let locale = sys_locale::get_locale().unwrap_or_default().to_lowercase();

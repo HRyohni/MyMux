@@ -45,7 +45,7 @@ pub fn diff_lines(old_text: &str, new_text: &str) -> Vec<DiffLine> {
 
     let mut out = Vec::new();
     let (mut old_no, mut new_no) = (1, 1);
-    let mut same = |out: &mut Vec<DiffLine>, text: &str, o: &mut usize, n: &mut usize| {
+    let same = |out: &mut Vec<DiffLine>, text: &str, o: &mut usize, n: &mut usize| {
         out.push(DiffLine { kind: DiffKind::Same, text: text.to_string(), old_no: Some(*o), new_no: Some(*n) });
         *o += 1;
         *n += 1;

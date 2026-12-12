@@ -50,7 +50,8 @@ pub fn highlight(code: &str, lang: Option<&str>) -> String {
 
 #[component]
 pub fn CodeBlock(code: String, lang: Option<String>) -> Element {
-    let html = use_memo(use_reactive!(|(code, lang)| highlight(&code, lang.as_deref())));
+    let (c, l) = (code.clone(), lang.clone());
+    let html = use_memo(use_reactive!(|(c, l)| highlight(&c, l.as_deref())));
     rsx! {
         div { class: "rounded-[10px] border border-border overflow-hidden bg-bg-code",
             div { class: "flex items-center h-7 pl-3 pr-1 border-b border-border text-[11px] text-fg-faint font-mono select-none",
@@ -280,7 +281,6 @@ fn parse(text: &str) -> Vec<Md> {
             Event::InlineMath(m) | Event::DisplayMath(m) => top.push(Md::Code(m.to_string())),
             // Raw HTML is not rendered, like react-markdown without rehype-raw.
             Event::Html(_) | Event::InlineHtml(_) => {}
-            Event::Start(_) => unreachable!(),
         }
     }
     while stack.len() > 1 {

@@ -106,11 +106,6 @@ pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static)
     tokio::task::spawn_blocking(f).await.expect("blocking task panicked")
 }
 
-/// Runs a future of the agent or the store on the tokio runtime and waits for it.
-pub async fn on_runtime<T: Send + 'static>(f: impl std::future::Future<Output = T> + Send + 'static) -> T {
-    tokio::spawn(f).await.expect("task panicked")
-}
-
 /// An error as shown in the chat.
 pub fn err_text(e: &anyhow::Error) -> String {
     format!("{e:#}")
@@ -144,7 +139,7 @@ pub fn format_int(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
             out.push(sep);
         }
         out.push(c);

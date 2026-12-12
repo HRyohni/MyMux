@@ -14,7 +14,10 @@
     "test:watch": "vitest",
     "dist:mac": "electron-vite build && electron-builder --mac",
     "dist:linux": "electron-vite build && electron-builder --linux",
-    "release": "electron-vite build && electron-builder --win --publish always"
+    "release": "electron-vite build && electron-builder --win --publish always",
+    "css:rust": "tailwindcss -i crates/app/assets/tailwind.css -o crates/app/assets/app.css --minify",
+    "cm:rust": "esbuild crates/app/js/codemirror-entry.js --bundle --minify --format=iife --legal-comments=none --outfile=crates/app/assets/codemirror.js",
+    "icons:rust": "node crates/app/tools/gen-icons.mjs"
   },
   "keywords": [],
   "author": "Mateo",

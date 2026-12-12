@@ -1,6 +1,53 @@
+//! mymux: a chat UI for Claude Code with a browser panel Claude and the user share.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod actions;
+// The panel's API is wider than what the UI calls (cdp is for the agent's host).
+#[allow(dead_code)]
 mod browser;
-mod shims;
+mod platform;
+mod runtime;
 mod state;
 mod storage;
+mod ui;
 
-fn main() {}
+use dioxus::desktop::{Config, LogicalSize, WindowBuilder};
+use mymux_core::i18n::{set_lang, Lang};
+
+const APP_CSS: &str = include_str!("../assets/app.css");
+const BRIDGE_JS: &str = include_str!("../assets/bridge.js");
+
+fn main() {
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
+    let _guard = rt.enter();
+    if !platform::claim_instance(&rt) {
+        return;
+    }
+    runtime::init_channel();
+
+    let settings = state::settings::load();
+    // The language is fixed for the life of the window, so everything rendered agrees.
+    set_lang(Lang::parse(&settings.language));
+    let theme = settings.theme.clone();
+    let _ = runtime::INITIAL_SETTINGS.set(settings);
+
+    let mut window = WindowBuilder::new()
+        .with_title("mymux")
+        .with_inner_size(LogicalSize::new(1400.0, 900.0))
+        .with_min_inner_size(LogicalSize::new(900.0, 600.0))
+        .with_decorations(false);
+    if let Some(icon) = platform::window_icon() {
+        window = window.with_window_icon(Some(icon));
+    }
+    let head = format!("<style>{APP_CSS}</style><script>{BRIDGE_JS}</script>");
+    let index = format!(
+        r#"<!doctype html><html lang="hr" data-theme="{theme}"><head><meta charset="UTF-8"><title>mymux</title>{head}</head><body><div id="main"></div></body></html>"#
+    );
+    let cfg = Config::new()
+        .with_window(window)
+        .with_menu(None)
+        .with_background_color((15, 17, 21, 255))
+        .with_custom_index(index)
+        .with_disable_context_menu(!cfg!(debug_assertions));
+    dioxus::LaunchBuilder::desktop().with_cfg(cfg).launch(ui::app::App);
+}

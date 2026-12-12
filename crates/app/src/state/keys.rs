@@ -59,7 +59,7 @@ pub fn action(id: ActionId) -> &'static Action {
 }
 
 /// The combo bound to an action, falling back to its default.
-pub fn combo_for<'a>(keys: &'a Keymap, id: ActionId) -> &'a str {
+pub fn combo_for(keys: &Keymap, id: ActionId) -> &str {
     let a = action(id);
     keys.get(a.key).map(String::as_str).unwrap_or(a.combo)
 }

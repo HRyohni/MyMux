@@ -48,37 +48,37 @@ fn to_attachment(data_url: &str) -> Option<ImageAttachment> {
     Some(ImageAttachment { media_type: media_type.into(), data: data.into() })
 }
 
+type ActionFuture = std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>>>>;
+
+/// Runs one action at a time; the session may have been replaced meanwhile, so errors go wherever it still is.
+fn run_action(mut working: Signal<bool>, sid: String, what: String, fut: ActionFuture) {
+    if working() {
+        return;
+    }
+    working.set(true);
+    spawn(async move {
+        if let Err(e) = fut.await {
+            if STORE.read().sessions.contains_key(&sid) {
+                STORE.write().add_info(&sid, format!("{what}: {}", err_text(&e)), InfoLevel::Error);
+            } else {
+                tracing::error!("{what}: {e:#}");
+            }
+        }
+        working.set(false);
+    });
+}
+
 #[component]
 fn UserActions(text: String, uuid: Option<String>, images: Vec<String>, ctx: MessageCtx) -> Element {
-    let mut working = use_signal(|| false);
+    let working = use_signal(|| false);
     let mut rewind = use_signal(|| None::<RewindResult>);
-    let sid = ctx.session_id.clone();
     let pane = ctx.pane_id.clone();
-
-    // Runs one action at a time; the session may have been replaced meanwhile, so errors go wherever it still is.
-    let run = move |what: String, fut: std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>>>>| {
-        if working() {
-            return;
-        }
-        working.set(true);
-        let sid = sid.clone();
-        spawn(async move {
-            if let Err(e) = fut.await {
-                if STORE.read().sessions.contains_key(&sid) {
-                    STORE.write().add_info(&sid, format!("{what}: {}", err_text(&e)), InfoLevel::Error);
-                } else {
-                    tracing::error!("{what}: {e:#}");
-                }
-            }
-            working.set(false);
-        });
-    };
-
+    let run = move |sid: String, what: String, fut: ActionFuture| run_action(working, sid, what, fut);
     let edit = {
         let (sid, pane, text, uuid) = (ctx.session_id.clone(), pane.clone(), text.clone(), uuid.clone());
         move |_| {
             let (sid, pane, text, uuid) = (sid.clone(), pane.clone(), text.clone(), uuid.clone());
-            run(t("Uređivanje nije uspjelo"), Box::pin(async move {
+            run(sid.clone(), t("Uređivanje nije uspjelo"), Box::pin(async move {
                 let meta = branch_before(&sid, &pane, uuid, &text, true).await?;
                 STORE.write().set_draft(&meta.id, &text);
                 Ok(())
@@ -89,7 +89,7 @@ fn UserActions(text: String, uuid: Option<String>, images: Vec<String>, ctx: Mes
         let (sid, pane, text, uuid, images) = (ctx.session_id.clone(), pane.clone(), text.clone(), uuid.clone(), images.clone());
         move |_| {
             let (sid, pane, text, uuid, images) = (sid.clone(), pane.clone(), text.clone(), uuid.clone(), images.clone());
-            run(t("Ponavljanje nije uspjelo"), Box::pin(async move {
+            run(sid.clone(), t("Ponavljanje nije uspjelo"), Box::pin(async move {
                 let meta = branch_before(&sid, &pane, uuid, &text, true).await?;
                 let imgs = images.iter().filter_map(|i| to_attachment(i)).collect();
                 agent().send(&meta.id, &text, imgs, false)
@@ -100,7 +100,7 @@ fn UserActions(text: String, uuid: Option<String>, images: Vec<String>, ctx: Mes
         let (sid, pane, text, uuid) = (ctx.session_id.clone(), pane.clone(), text.clone(), uuid.clone());
         move |_| {
             let (sid, pane, text, uuid) = (sid.clone(), pane.clone(), text.clone(), uuid.clone());
-            run(t("Grananje nije uspjelo"), Box::pin(async move {
+            run(sid.clone(), t("Grananje nije uspjelo"), Box::pin(async move {
                 let meta = branch_before(&sid, &pane, uuid, &text, false).await?;
                 STORE.write().set_draft(&meta.id, &text);
                 Ok(())
@@ -111,7 +111,7 @@ fn UserActions(text: String, uuid: Option<String>, images: Vec<String>, ctx: Mes
         let (sid, uuid) = (ctx.session_id.clone(), uuid.clone().unwrap_or_default());
         move |_| {
             let (sid, uuid) = (sid.clone(), uuid.clone());
-            run(t("Vraćanje datoteka nije moguće"), Box::pin(async move {
+            run(sid.clone(), t("Vraćanje datoteka nije moguće"), Box::pin(async move {
                 let r = agent().rewind_files(&sid, &uuid, true).await?;
                 if !r.can_rewind {
                     anyhow::bail!(r.error.clone().unwrap_or_else(|| t("za ovu poruku nema spremljenog stanja datoteka")));
@@ -126,7 +126,7 @@ fn UserActions(text: String, uuid: Option<String>, images: Vec<String>, ctx: Mes
         move |_| {
             rewind.set(None);
             let (sid, uuid) = (sid.clone(), uuid.clone());
-            run(t("Vraćanje datoteka nije uspjelo"), Box::pin(async move {
+            run(sid.clone(), t("Vraćanje datoteka nije uspjelo"), Box::pin(async move {
                 let r = agent().rewind_files(&sid, &uuid, false).await?;
                 if !r.can_rewind {
                     anyhow::bail!(r.error.clone().unwrap_or_else(|| t("nepoznata greška")));
@@ -146,17 +146,17 @@ fn UserActions(text: String, uuid: Option<String>, images: Vec<String>, ctx: Mes
     rsx! {
         div { class: "flex items-center gap-0.5 opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100 transition",
             CopyButton { text: text.clone(), title: t("Kopiraj poruku") }
-            button { class: btn, disabled: blocked, onclick: edit, title: "{t(\"Uredi i pošalji ponovno: razgovor se nastavlja od prije ove poruke\")}{why}",
+            button { class: btn, disabled: blocked, onclick: edit, title: format!("{}{why}", t("Uredi i pošalji ponovno: razgovor se nastavlja od prije ove poruke")),
                 Icon { svg: icons::PENCIL, size: 13 }
             }
-            button { class: btn, disabled: blocked, onclick: retry, title: "{t(\"Ponovi: pošalji istu poruku ponovno od ove točke\")}{why}",
+            button { class: btn, disabled: blocked, onclick: retry, title: format!("{}{why}", t("Ponovi: pošalji istu poruku ponovno od ove točke")),
                 Icon { svg: icons::ROTATE_CCW, size: 13 }
             }
-            button { class: btn, disabled: blocked, onclick: branch, title: "{t(\"Grananje: nastavi od prije ove poruke u novom panelu\")}{why}",
+            button { class: btn, disabled: blocked, onclick: branch, title: format!("{}{why}", t("Grananje: nastavi od prije ove poruke u novom panelu")),
                 Icon { svg: icons::GIT_FORK, size: 13 }
             }
             if uuid.is_some() && !ctx.ended {
-                button { class: btn, disabled: blocked, onclick: preview_rewind, title: "{t(\"Vrati datoteke na stanje prije ove poruke\")}{why}",
+                button { class: btn, disabled: blocked, onclick: preview_rewind, title: format!("{}{why}", t("Vrati datoteke na stanje prije ove poruke")),
                     Icon { svg: icons::UNDO_2, size: 13 }
                 }
             }
@@ -170,7 +170,7 @@ fn UserActions(text: String, uuid: Option<String>, images: Vec<String>, ctx: Mes
                                 span { class: "text-ok", "+{ins}" }
                                 " "
                                 span { class: "text-danger", "−{r.deletions.unwrap_or(0)}" }
-                                " {t(\"redaka\")})"
+                                " "{t("redaka")}")"
                             }
                             ". "
                             {t("Razgovor ostaje kakav jest.")}

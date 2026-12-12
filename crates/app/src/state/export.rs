@@ -55,7 +55,7 @@ fn items_to_markdown(items: &[ItemRef], depth: usize) -> Vec<String> {
                 }
             }
             ChatItem::Info { text, .. } => {
-                let flat = regex::Regex::new(r"\n+").unwrap().replace_all(text, " ").into_owned();
+                let flat = text.split('\n').filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
                 out.push(quote(format!("_{flat}_")));
             }
             ChatItem::Result { is_error: true, text, .. } => {

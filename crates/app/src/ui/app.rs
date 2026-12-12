@@ -407,6 +407,16 @@ async fn dev_hooks() {
             }
         });
     }
+    // MYMUX_DEV_JS runs page scripts at the MYMUX_DEV_JS_DELAY times (ms, comma separated; scripts split on `;;`), for UI tests.
+    if let Some(code) = env("MYMUX_DEV_JS") {
+        let delays: Vec<u64> = env("MYMUX_DEV_JS_DELAY").unwrap_or_else(|| "3000".into()).split(',').filter_map(|d| d.trim().parse().ok()).collect();
+        for (script, delay) in code.split(";;").map(str::to_string).zip(delays) {
+            spawn(async move {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+                js(script);
+            });
+        }
+    }
     if let Some(shot) = env("MYMUX_SCREENSHOT") {
         let delays: Vec<u64> = env("MYMUX_SCREENSHOT_DELAY").unwrap_or_else(|| "8000".into()).split(',').filter_map(|d| d.trim().parse().ok()).collect();
         let many = delays.len() > 1;

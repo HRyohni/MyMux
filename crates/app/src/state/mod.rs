@@ -1,5 +1,6 @@
 //! UI state and the pure logic behind it (port of the renderer's non-component modules).
 
+pub mod checkpoints;
 pub mod diff;
 pub mod export;
 pub mod folder_defaults;

@@ -295,6 +295,12 @@ fn handle_bridge(m: Value) {
             let id = m["id"].as_str().unwrap_or("").to_string();
             dispatch(&format!("split:{id}"), m);
         }
+        "virt" => {
+            let id = m["id"].as_str().unwrap_or("").to_string();
+            dispatch(&format!("virt:{id}"), m);
+        }
+        // Page-side measurements of the dev scripts (MYMUX_DEV_JS).
+        "log" => println!("[mymux js] {}", m["text"].as_str().unwrap_or("")),
         "drop" => {
             let target = m["target"].as_str().unwrap_or("").to_string();
             if let (Some("session"), Some(pane)) = (m["kind"].as_str(), target.strip_prefix("pane:")) {

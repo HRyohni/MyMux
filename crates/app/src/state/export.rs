@@ -118,7 +118,7 @@ mod tests {
         let with = with_subagent(
             &items,
             "a1",
-            &[HistoryMessage { kind: "assistant".into(), uuid: None, message: json!({ "content": [{ "type": "text", "text": "nalaz" }] }), parent_tool_use_id: None }],
+            &[HistoryMessage { kind: "assistant".into(), uuid: None, message: json!({ "content": [{ "type": "text", "text": "nalaz" }] }), parent_tool_use_id: None, timestamp: None }],
         );
         assert!(to_markdown(&with, "t", "c", None).contains("> ## Claude\n> \n> nalaz"));
     }

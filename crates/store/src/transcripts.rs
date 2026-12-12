@@ -812,7 +812,7 @@ fn with_queued_prompts(entries: Vec<Entry>, keep_meta: bool) -> Vec<Entry> {
 }
 
 fn history(e: &Entry) -> HistoryMessage {
-    HistoryMessage { kind: s(e, "type").unwrap_or_default().into(), uuid: s(e, "uuid").map(String::from), message: e.get("message").cloned().unwrap_or(Value::Null), parent_tool_use_id: None }
+    HistoryMessage { kind: s(e, "type").unwrap_or_default().into(), uuid: s(e, "uuid").map(String::from), message: e.get("message").cloned().unwrap_or(Value::Null), parent_tool_use_id: None, timestamp: s(e, "timestamp").map(String::from) }
 }
 
 fn now_iso() -> String {

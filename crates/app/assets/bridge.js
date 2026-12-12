@@ -149,20 +149,222 @@
     const el = e.target
     if (el && el.dataset && el.dataset.stick !== undefined) {
       el.dataset.stick = el.scrollHeight - el.scrollTop - el.clientHeight < 80 ? '1' : '0'
+      const st = virt[el.id]
+      if (st && st.list) { vanchorSave(st, el); vschedule(st) }
     }
   }, true)
 
   window.mymuxChat = {
     stick(id) { const el = byId(id); if (el && el.dataset.stick !== '0') el.scrollTop = el.scrollHeight },
+    /** Scrolls a message into view, rendering it first when it is outside the window. */
     jump(scrollId, itemId) {
-      const el = byId(scrollId)
-      const it = el && el.querySelector(`[data-item="${itemId}"]`)
-      if (it) it.scrollIntoView({ block: 'start', behavior: 'smooth' })
+      mymuxVirt.reveal(scrollId, itemId, (it) => it.scrollIntoView({ block: 'start', behavior: 'smooth' }))
     },
   }
 
   // ---------------------------------------------------------------------------
-  // Find in the conversation: matches are painted with the CSS Custom Highlight API
+  // Long conversations: only the messages near the viewport are rendered. The chat renders its
+  // messages as `[data-vid]` children of `[data-vlist]` between two spacers and tells this which
+  // ids there are; this measures the rendered ones (heights cached per id, an average stands in for
+  // the others), sizes the spacers, and asks the app (`virt` messages) for the range of ids to render
+  // whenever the viewport gets near the edge of what is rendered. When content above the view changes
+  // height (a message measured for the first time, the window moving, the average estimate changing)
+  // the view is kept still by hand: the first message on screen is the anchor, and its position in
+  // the content is restored after every change (the browser's own anchoring is off there, because it
+  // missed changes made while a scroll was in flight).
+
+  const VNEAR = 900 // rendered content must reach this far past the viewport...
+  const VFAR = 2200 // ...and a new range reaches this far
+  const VEST = 160
+  const vstyle = document.createElement('style')
+  vstyle.textContent = '.mymux-vitem{padding-bottom:1.25rem}.mymux-vitem:empty{display:none}'
+    + '[data-vtop],[data-vbot]{overflow-anchor:none}[data-nofade] .fade-in{animation:none}'
+  document.head.append(vstyle)
+  const virt = {}
+  const vheight = (st, i) => {
+    const h = st.h.get(st.ids[i])
+    return h === undefined ? (st.count ? st.sum / st.count : VEST) : h
+  }
+  const vsetHeight = (st, id, h) => {
+    const old = st.h.get(id)
+    if (old !== undefined) { st.sum -= old; st.count-- }
+    st.h.set(id, h); st.sum += h; st.count++
+  }
+  /** Indices of the first and last rendered message, or [-1, -1]. */
+  const vrendered = (st) => {
+    let a = -1, b = -1
+    for (const c of st.list.children) {
+      const i = c.dataset.vid === undefined ? undefined : st.index.get(c.dataset.vid)
+      if (i === undefined) continue
+      if (a < 0) a = i
+      b = i
+    }
+    return [a, b]
+  }
+  const vspacers = (st) => {
+    const [a, b] = vrendered(st)
+    let top = 0, bot = 0
+    if (a >= 0) {
+      for (let i = 0; i < a; i++) top += vheight(st, i)
+      for (let i = b + 1; i < st.ids.length; i++) bot += vheight(st, i)
+    }
+    const t = st.list.querySelector(':scope > [data-vtop]')
+    const d = st.list.querySelector(':scope > [data-vbot]')
+    if (t && t.style.height !== `${top}px`) t.style.height = `${top}px`
+    if (d && d.style.height !== `${bot}px`) d.style.height = `${bot}px`
+  }
+  const vobserve = (st) => {
+    for (const c of st.list.children) {
+      if (c.dataset.vid === undefined || st.seen.has(c)) continue
+      st.seen.add(c)
+      // Messages that only come back into view do not fade in again.
+      if (!st.fresh.delete(c.dataset.vid)) c.dataset.nofade = '1'
+      st.ro.observe(c)
+    }
+  }
+  const vrestick = (el) => { if (el.dataset.stick === '1') el.scrollTop = el.scrollHeight }
+  /** Remembers the first message on screen and where it sits in the content. */
+  const vanchorSave = (st, el) => {
+    const top = el.getBoundingClientRect().top
+    st.anchor = null
+    for (const c of st.list.children) {
+      if (c.dataset.vid === undefined) continue
+      const r = c.getBoundingClientRect()
+      if (r.bottom > top + 1) { st.anchor = { el: c, at: r.top - top + el.scrollTop }; return }
+    }
+  }
+  /** Scrolls by however far the anchor moved in the content, so what is on screen stays put. */
+  const vanchorRestore = (st, el) => {
+    const a = st.anchor
+    if (el.dataset.stick === '1') return vrestick(el)
+    if (!a || !a.el.isConnected) return vanchorSave(st, el)
+    const at = a.el.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop
+    if (Math.abs(at - a.at) >= 0.5) el.scrollTop += at - a.at
+    vanchorSave(st, el)
+  }
+  /** Connects the observers to the chat's current list (it is new after a remount). */
+  const vattach = (st) => {
+    const el = byId(st.id)
+    const list = el && el.querySelector('[data-vlist]')
+    if (!list) return null
+    if (st.list === list) return el
+    if (st.ro) st.ro.disconnect()
+    if (st.mo) st.mo.disconnect()
+    st.list = list
+    st.seen = new WeakSet()
+    st.ro = new ResizeObserver((entries) => {
+      let changed = false
+      for (const e of entries) {
+        if (e.target === el) { changed = true; continue }
+        const id = e.target.dataset.vid
+        if (id === undefined || !e.target.isConnected) continue
+        const h = e.target.offsetHeight
+        if (st.h.get(id) !== h) { vsetHeight(st, id, h); changed = true }
+      }
+      if (changed) { vspacers(st); vanchorRestore(st, el); vschedule(st) }
+    })
+    st.ro.observe(el)
+    el.style.overflowAnchor = 'none'
+    st.mo = new MutationObserver(() => {
+      vobserve(st)
+      vspacers(st)
+      vanchorRestore(st, el)
+      vafter(st)
+      vschedule(st)
+    })
+    st.mo.observe(list, { childList: true })
+    vobserve(st)
+    vspacers(st)
+    vanchorSave(st, el)
+    return el
+  }
+  const vafter = (st) => {
+    const p = st.pending
+    if (p) {
+      const it = st.list.querySelector(`:scope > [data-vid="${CSS.escape(p.id)}"]`)
+      if (it) { st.pending = null; p.cb(it) }
+    }
+    window.mymuxFind.refresh(st.id)
+  }
+  const vschedule = (st) => {
+    if (st.raf) return
+    st.raf = requestAnimationFrame(() => { st.raf = 0; vcompute(st) })
+  }
+  const vcompute = (st) => {
+    const el = vattach(st)
+    const n = st.ids.length
+    if (!el || !n) return
+    const list = st.list
+    const listTop = list.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop
+    const vt = el.scrollTop - listTop
+    const vb = vt + el.clientHeight
+    let y = 0, nearA = -1, nearB = 0, farA = -1, farB = 0
+    for (let i = 0; i < n; i++) {
+      const y2 = y + vheight(st, i)
+      if (nearA < 0 && y2 >= vt - VNEAR) nearA = i
+      if (farA < 0 && y2 >= vt - VFAR) farA = i
+      if (y <= vb + VNEAR) nearB = i
+      if (y <= vb + VFAR) farB = i
+      y = y2
+    }
+    if (nearA < 0) nearA = n - 1
+    if (farA < 0) farA = n - 1
+    if (el.dataset.stick === '1') farB = n - 1
+    const [a, b] = vrendered(st)
+    const covered = a >= 0 && a <= nearA && b >= Math.min(nearB, n - 1)
+    const tooBig = a >= 0 && b - a > (farB - farA) * 2 + 40
+    if (covered && !tooBig) return
+    const s = st.ids[farA]
+    const e = farB >= n - 1 ? null : st.ids[farB]
+    const key = `${s} ${e}`
+    if (key === st.asked && a >= 0) return
+    st.asked = key
+    S.send({ t: 'virt', id: st.id, s, e })
+  }
+  window.mymuxVirt = {
+    /** The chat's message ids in order; called whenever they change. */
+    ids(scrollId, ids) {
+      const st = virt[scrollId] || (virt[scrollId] = { id: scrollId, ids: [], index: new Map(), h: new Map(), sum: 0, count: 0, fresh: new Set(), seen: new WeakSet(), asked: null, pending: null, raf: 0, list: null, ro: null, mo: null })
+      const known = st.ids.length > 0
+      if (known) for (const id of ids) if (!st.index.has(id)) st.fresh.add(id)
+      st.ids = ids
+      st.index = new Map(ids.map((id, i) => [id, i]))
+      st.asked = null
+      const el = vattach(st)
+      if (el) { vspacers(st); vanchorRestore(st, el) }
+      vschedule(st)
+    },
+    /** Calls `cb` with the message's element once it is rendered, scrolling near it first if needed. */
+    reveal(scrollId, itemId, cb) {
+      const el = byId(scrollId)
+      if (!el) return
+      const st = virt[scrollId]
+      const sel = `[data-vid="${CSS.escape(itemId)}"], [data-item="${CSS.escape(itemId)}"]`
+      const it = el.querySelector(sel)
+      if (it) return cb(it)
+      const i = st ? st.index.get(itemId) : undefined
+      if (i === undefined || !vattach(st)) return
+      let y = st.list.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop
+      for (let j = 0; j < i; j++) y += vheight(st, j)
+      el.dataset.stick = '0'
+      st.pending = { id: itemId, cb }
+      el.scrollTop = Math.max(0, y - el.clientHeight / 3)
+      vanchorSave(st, el)
+      vschedule(st)
+    },
+    forget(scrollId) {
+      const st = virt[scrollId]
+      if (!st) return
+      if (st.ro) st.ro.disconnect()
+      if (st.mo) st.mo.disconnect()
+      delete virt[scrollId]
+    },
+  }
+
+  // ---------------------------------------------------------------------------
+  // Find in the conversation: matches are painted with the CSS Custom Highlight API. In a windowed
+  // chat the messages that are not rendered count with the number of matches the app found in their
+  // text; stepping to one of those renders it first.
 
   const ALL = 'mymux-find'
   const CURRENT = 'mymux-find-current'
@@ -170,34 +372,104 @@
   style.textContent = `::highlight(${ALL}){background:color-mix(in srgb,var(--color-warn) 35%,transparent)}`
     + `::highlight(${CURRENT}){background:var(--color-accent);color:#000}`
   document.head.append(style)
-  let ranges = []
-  window.mymuxFind = {
-    run(rootId, needle) {
-      ranges = []
-      const root = byId(rootId)
-      if (!root || !needle) { this.clear(); return 0 }
-      const q = needle.toLowerCase()
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-      for (let node = walker.nextNode(); node && ranges.length < 2000; node = walker.nextNode()) {
-        const text = (node.nodeValue || '').toLowerCase()
-        for (let at = text.indexOf(q); at >= 0; at = text.indexOf(q, at + q.length)) {
-          const r = document.createRange()
-          r.setStart(node, at)
-          r.setEnd(node, at + q.length)
-          ranges.push(r)
-        }
+  // Matches in order: { r: Range, id } when rendered, { id, k } (k-th match in message id) when not.
+  let entries = []
+  let args = null
+  let current = null
+  const domRanges = (root, q) => {
+    const out = []
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node && out.length < 5000; node = walker.nextNode()) {
+      const text = (node.nodeValue || '').toLowerCase()
+      for (let at = text.indexOf(q); at >= 0; at = text.indexOf(q, at + q.length)) {
+        const r = document.createRange()
+        r.setStart(node, at)
+        r.setEnd(node, at + q.length)
+        out.push(r)
       }
-      if (!ranges.length) this.clear()
-      return ranges.length
+    }
+    return out
+  }
+  const collect = (rootId, needle, counts) => {
+    const root = byId(rootId)
+    if (!root || !needle) return []
+    const q = needle.toLowerCase()
+    const ranges = domRanges(root, q)
+    const st = virt[rootId]
+    if (!counts || !st || !st.ids.length) return ranges.map((r) => ({ r, id: null }))
+    const byItem = new Map()
+    const rest = []
+    for (const r of ranges) {
+      const host = closest(r.startContainer.parentElement, '[data-vid]')
+      const id = host ? host.dataset.vid : null
+      if (id === null) { rest.push({ r, id: null }); continue }
+      if (!byItem.has(id)) byItem.set(id, [])
+      byItem.get(id).push({ r, id })
+    }
+    const rendered = new Set()
+    if (st.list) for (const c of st.list.children) if (c.dataset.vid !== undefined) rendered.add(c.dataset.vid)
+    const out = []
+    for (const id of st.ids) {
+      if (rendered.has(id)) out.push(...(byItem.get(id) || []))
+      else for (let k = 0; k < (counts[id] || 0); k++) out.push({ id, k })
+    }
+    // Text outside the messages (cards waiting for an answer) comes after them.
+    return out.concat(rest)
+  }
+  const paint = () => {
+    const real = entries.filter((e) => e.r).map((e) => e.r)
+    if (real.length) CSS.highlights.set(ALL, new Highlight(...real))
+    else CSS.highlights.delete(ALL)
+  }
+  /** Where entry `e` is among the matches of its own message. */
+  const localIndex = (e) => {
+    if (!e.r) return e.k
+    let k = 0
+    for (const x of entries) { if (x === e) return k; if (x.id === e.id) k++ }
+    return 0
+  }
+  window.mymuxFind = {
+    /** Counts the matches; `counts` maps message ids to their matches when the chat is windowed. */
+    run(rootId, needle, counts) {
+      args = needle ? { rootId, needle, counts } : null
+      entries = args ? collect(rootId, needle, counts) : []
+      if (!entries.length) this.clear()
+      return entries.length
     },
     show(index) {
-      if (!ranges.length) return this.clear()
-      const cur = ranges[Math.min(index, ranges.length - 1)]
-      CSS.highlights.set(ALL, new Highlight(...ranges))
-      CSS.highlights.set(CURRENT, new Highlight(cur))
-      if (cur.startContainer.parentElement) cur.startContainer.parentElement.scrollIntoView({ block: 'center' })
+      if (!entries.length) return this.clear()
+      const cur = entries[Math.min(index, entries.length - 1)]
+      current = cur.id === null ? null : { id: cur.id, k: localIndex(cur) }
+      paint()
+      if (cur.r) {
+        CSS.highlights.set(CURRENT, new Highlight(cur.r))
+        if (cur.r.startContainer.parentElement) cur.r.startContainer.parentElement.scrollIntoView({ block: 'center' })
+        return
+      }
+      CSS.highlights.delete(CURRENT)
+      const a = args
+      mymuxVirt.reveal(a.rootId, cur.id, () => {
+        if (args !== a) return
+        entries = collect(a.rootId, a.needle, a.counts)
+        const mine = entries.filter((e) => e.id === cur.id && e.r)
+        const hit = mine[Math.min(cur.k, mine.length - 1)]
+        paint()
+        if (!hit) return
+        CSS.highlights.set(CURRENT, new Highlight(hit.r))
+        if (hit.r.startContainer.parentElement) hit.r.startContainer.parentElement.scrollIntoView({ block: 'center' })
+      })
     },
-    clear() { CSS.highlights.delete(ALL); CSS.highlights.delete(CURRENT) },
+    /** The rendered window moved: match the newly rendered messages and keep the current one painted. */
+    refresh(rootId) {
+      if (!args || args.rootId !== rootId) return
+      entries = collect(args.rootId, args.needle, args.counts)
+      paint()
+      if (!current) return
+      const mine = entries.filter((e) => e.id === current.id && e.r)
+      const hit = mine[Math.min(current.k, mine.length - 1)]
+      if (hit) CSS.highlights.set(CURRENT, new Highlight(hit.r))
+    },
+    clear() { args = null; current = null; CSS.highlights.delete(ALL); CSS.highlights.delete(CURRENT) },
   }
 
   // ---------------------------------------------------------------------------

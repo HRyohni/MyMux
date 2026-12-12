@@ -1,7 +1,7 @@
 //! One conversation in a pane: header with its actions, the transcript, the cards waiting for the
 //! user, the strips above the composer, and the browser panel beside it.
 
-use super::bridge::use_controls_inset;
+use super::bridge::{use_bridge_handler, use_controls_inset};
 use super::common::{copy_text, Icon, Modal, Shared};
 use super::composer::Composer;
 use super::elicitation::ElicitationCard;
@@ -16,6 +16,7 @@ use super::selection_bubble::{Quote, SelectionBubble};
 use super::side_panel::{toggle_kanban, SidePanel, SideTab, SIDE_TABS, KANBAN_ICON};
 use super::terminal_panel::{bottom_visible, toggle_terminal, TerminalPanel, TERMS};
 use super::split::Split;
+use super::timeline::{Timeline, TimelineCtx};
 use super::tool_card::TodoList;
 use crate::actions::{export_session, fork_to_split, open_file_in_panel};
 use crate::runtime::{agent, err_text, js, js_str, STORE};
@@ -114,7 +115,7 @@ fn PromptStrip(items: Shared<Vec<Rc<ChatItem>>>, scroll_id: String) -> Element {
 }
 
 #[component]
-fn ChangesModal(session_id: String, items: Shared<Vec<Rc<ChatItem>>>, cwd: String, on_close: EventHandler<()>) -> Element {
+fn ChangesModal(session_id: String, items: Shared<Vec<Rc<ChatItem>>>, cwd: String, on_review: EventHandler<()>, on_close: EventHandler<()>) -> Element {
     let files = changed_files(&items);
     let norm = |s: &str| s.replace('\\', "/").trim_end_matches('/').to_string();
     let base = norm(&cwd);
@@ -167,10 +168,34 @@ fn ChangesModal(session_id: String, items: Shared<Vec<Rc<ChatItem>>>, cwd: Strin
                             span { class: "text-danger", "−{removed}" }
                         }
                     }
+                    div { class: "px-3 pt-2 flex justify-end",
+                        button {
+                            class: "px-3 py-1.5 rounded-lg border border-border bg-bg text-[12.5px] flex items-center gap-1.5 hover:bg-bg-elev2",
+                            title: t("Pregled po dijelovima (hunkovima): zadrži ili odbaci svaki, pa commit zadržanog"),
+                            onclick: move |_| on_review.call(()),
+                            Icon { svg: icons::FILE_DIFF, size: 13 }
+                            {t("Pregledaj izmjene")}
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+/// Messages rendered before the page has measured anything: the newest ones.
+const INITIAL_WINDOW: usize = 40;
+
+/// Index range of the messages to render, from the ids the page asked for; the newest messages
+/// when it has not asked yet or the ids are gone (the session was replaced).
+fn message_window(items: &[Rc<ChatItem>], ids: Option<&(String, Option<String>)>) -> (usize, usize) {
+    let n = items.len();
+    let newest = (n.saturating_sub(INITIAL_WINDOW), n);
+    let Some((start, end)) = ids else { return newest };
+    let pos = |id: &str| items.iter().position(|i| i.id() == id);
+    let Some(a) = pos(start) else { return newest };
+    let b = end.as_deref().and_then(pos).map_or(n, |b| b + 1);
+    (a.min(b), b)
 }
 
 #[component]
@@ -184,9 +209,13 @@ pub fn Chat(session_id: String, pane_id: String) -> Element {
     let mut renaming = use_signal(|| None::<String>);
     let mut changes_open = use_signal(|| false);
     let mut git_open = use_signal(|| false);
+    // Opened from "Pregledaj izmjene": the review starts with this conversation's files.
+    let mut git_focus = use_signal(|| false);
     let header_id = format!("chat-header-{pane_id}");
     let scroll_id = format!("chat-scroll-{session_id}");
     let inset = use_controls_inset(header_id.clone());
+    let timeline = use_context_provider(|| TimelineCtx { open: Signal::new(false), focus: Signal::new(None) });
+    let mut timeline_open = timeline.open;
 
     use_context_provider({
         let s = session.peek().clone();
@@ -195,11 +224,34 @@ pub fn Chat(session_id: String, pane_id: String) -> Element {
 
     // Follow the conversation while the view is at the bottom.
     let shape = session.read().as_ref().map(|s| (Rc::as_ptr(&s.items) as usize, s.pending.len(), s.elicitations.len(), s.logins.len(), s.find_open));
+    let stick_id = scroll_id.clone();
     use_effect(use_reactive!(|(shape)| {
         if shape.is_some_and(|s| !s.4) {
-            js(format!("mymuxChat.stick({})", js_str(&format!("chat-scroll-{}", session_id))));
+            js(format!("mymuxChat.stick({})", js_str(&stick_id)));
         }
     }));
+
+    // The rendered range of messages, by id: from the first to the last (None: to the end).
+    // The page asks for it as the view scrolls; until then the newest messages are shown.
+    let mut window_ids = use_signal(|| None::<(String, Option<String>)>);
+    use_bridge_handler(format!("virt:{scroll_id}"), move |m| {
+        let Some(start) = m["s"].as_str().map(str::to_string) else { return };
+        let next = Some((start, m["e"].as_str().map(str::to_string)));
+        if *window_ids.peek() != next {
+            window_ids.set(next);
+        }
+    });
+    // The page learns the message ids whenever they change (not on every streamed token).
+    let id_shape = session.read().as_ref().map(|s| (s.items.len(), s.items.first().map(|i| i.id().to_string()), s.items.last().map(|i| i.id().to_string())));
+    use_effect(use_reactive!(|(id_shape)| {
+        let _ = id_shape;
+        let ids: Vec<String> = STORE.peek().sessions.get(&session_id).map(|s| s.items.iter().map(|i| i.id().to_string()).collect()).unwrap_or_default();
+        js(format!("mymuxVirt.ids({}, {})", js_str(&format!("chat-scroll-{session_id}")), serde_json::to_string(&ids).unwrap_or_default()));
+    }));
+    use_drop({
+        let id = scroll_id.clone();
+        move || js(format!("mymuxVirt.forget({})", js_str(&id)))
+    });
 
     let Some(s) = session() else { return rsx! {} };
     let meta = s.meta.clone();
@@ -211,6 +263,7 @@ pub fn Chat(session_id: String, pane_id: String) -> Element {
     let icon_btn = "w-7 h-7 rounded-md flex items-center justify-center text-fg-muted hover:text-fg hover:bg-bg-elev2 disabled:opacity-40";
     let dot = if meta.running { "bg-accent pulse" } else if meta.ended { "bg-fg-faint" } else { "bg-ok" };
     let last_is_user = items.last().is_some_and(|i| matches!(&**i, ChatItem::User { .. }));
+    let (lo, hi) = message_window(&items, window_ids.read().as_ref());
 
     let info = |sid: &str, text: String, level| STORE.write().add_info(sid, text, level);
     let mut commit_rename = {
@@ -278,6 +331,7 @@ pub fn Chat(session_id: String, pane_id: String) -> Element {
             FindBar {
                 container: scroll_id.clone(),
                 version: Rc::as_ptr(&items) as usize,
+                items: Some(shared.clone()),
                 on_close: {
                     let sid = sid.clone();
                     move |_| STORE.write().set_find_open(&sid, false)
@@ -285,6 +339,7 @@ pub fn Chat(session_id: String, pane_id: String) -> Element {
             }
         }
         PromptStrip { items: shared.clone(), scroll_id: scroll_id.clone() }
+        div { class: "relative flex-1 min-h-0 flex flex-col",
         div { id: "{scroll_id}", "data-stick": "1", "data-selbubble": "chat:{sid}", class: "flex-1 overflow-y-auto",
             div { class: "max-w-3xl mx-auto px-6 py-6 space-y-5",
                 if items.is_empty() {
@@ -293,8 +348,15 @@ pub fn Chat(session_id: String, pane_id: String) -> Element {
                         div { class: "text-xs mt-2 font-mono", "{meta.cwd}" }
                     }
                 }
-                for it in items.iter() {
-                    Message { key: "{it.id()}", item: Shared(it.clone()), ctx: Some(ctx.clone()) }
+                // Only the messages near the viewport are rendered (assets/bridge.js, mymuxVirt).
+                div { "data-vlist": "",
+                    div { "data-vtop": "" }
+                    for it in items[lo..hi].iter() {
+                        div { key: "{it.id()}", "data-vid": "{it.id()}", class: "mymux-vitem",
+                            Message { item: Shared(it.clone()), ctx: Some(ctx.clone()) }
+                        }
+                    }
+                    div { "data-vbot": "" }
                 }
                 for p in s.pending.iter().cloned() {
                     PermissionCard { key: "{p.request_id}", req: p }
@@ -313,6 +375,18 @@ pub fn Chat(session_id: String, pane_id: String) -> Element {
                     }
                 }
             }
+        }
+        if timeline_open() {
+            Timeline {
+                session_id: sid.clone(),
+                pane_id: pane_id.clone(),
+                cwd: meta.cwd.clone(),
+                items: shared.clone(),
+                scroll_id: scroll_id.clone(),
+                busy: meta.running,
+                ended: meta.ended,
+            }
+        }
         }
         SelectionBubble { session_id: sid.clone(), container_key: "chat:{sid}", quote_as: Quote::Chat }
         TaskStrip { session_id: sid.clone(), tasks: meta.tasks.clone() }
@@ -375,6 +449,17 @@ pub fn Chat(session_id: String, pane_id: String) -> Element {
                         title: t("Pretraži razgovor (Ctrl+F)"),
                         onclick: move |_| STORE.write().set_find_open(&s1, !find_open),
                         Icon { svg: icons::SEARCH, size: 15 }
+                    }
+                    button {
+                        class: if timeline_open() { "{icon_btn} text-accent" } else { icon_btn.to_string() },
+                        disabled: items.is_empty(),
+                        title: t("Točke vraćanja: poruke i izmjene datoteka od njih, vraćanje na stanje prije poruke"),
+                        onclick: move |_| {
+                            let mut focus = timeline.focus;
+                            focus.set(None);
+                            timeline_open.toggle();
+                        },
+                        Icon { svg: icons::HISTORY, size: 15 }
                     }
                     button { class: icon_btn, title: t("Git: stvarne izmjene, commit, stash, worktree"), onclick: move |_| git_open.set(true),
                         Icon { svg: icons::GIT_BRANCH, size: 15 }
@@ -455,10 +540,29 @@ pub fn Chat(session_id: String, pane_id: String) -> Element {
                     }
             }
             if git_open() {
-                GitModal { cwd: meta.cwd.clone(), pane_id: pane_id.clone(), mode: meta.permission_mode.clone(), on_close: move |_| git_open.set(false) }
+                GitModal {
+                    cwd: meta.cwd.clone(),
+                    pane_id: pane_id.clone(),
+                    mode: meta.permission_mode.clone(),
+                    focus: if git_focus() { changed_files(&items).into_iter().map(|f| f.path).collect() } else { Vec::new() },
+                    on_close: move |_| {
+                        git_open.set(false);
+                        git_focus.set(false);
+                    },
+                }
             }
             if changes_open() {
-                ChangesModal { session_id: sid.clone(), items: shared.clone(), cwd: meta.cwd.clone(), on_close: move |_| changes_open.set(false) }
+                ChangesModal {
+                    session_id: sid.clone(),
+                    items: shared.clone(),
+                    cwd: meta.cwd.clone(),
+                    on_review: move |_| {
+                        changes_open.set(false);
+                        git_focus.set(true);
+                        git_open.set(true);
+                    },
+                    on_close: move |_| changes_open.set(false),
+                }
             }
         }
     }

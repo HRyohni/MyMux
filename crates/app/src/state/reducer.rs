@@ -43,7 +43,8 @@ pub enum InfoLevel {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChatItem {
-    User { id: String, uuid: Option<String>, text: String, images: Vec<String> },
+    /// `time` is when it was sent (Unix ms): from the transcript for history, else when it arrived.
+    User { id: String, uuid: Option<String>, text: String, images: Vec<String>, time: Option<i64> },
     Assistant { id: String, blocks: Vec<Block>, streaming: bool },
     /// `cost_usd` is this turn's share, `total_cost_usd` the session's running total.
     Result { id: String, cost_usd: f64, total_cost_usd: f64, duration_ms: f64, turns: u64, is_error: bool, text: Option<String> },
@@ -363,6 +364,7 @@ pub fn reduce(items: &Items, msg: &Value) -> Items {
                 return nest(items, parent, msg);
             }
             let uuid = msg["uuid"].as_str().map(str::to_string);
+            let time = sent_at(msg);
             let content = &msg["message"]["content"];
             let synthetic = msg["isSynthetic"].as_bool().unwrap_or(false);
             // The CLI records an interrupt as a user message; it is a note, not something the user typed.
@@ -374,7 +376,7 @@ pub fn reduce(items: &Items, msg: &Value) -> Items {
                     return items.clone();
                 }
                 return match display_prompt(text) {
-                    Some(text) => push(items, ChatItem::User { id: nid(), uuid, text, images: vec![] }),
+                    Some(text) => push(items, ChatItem::User { id: nid(), uuid, text, images: vec![], time }),
                     None => items.clone(),
                 };
             }
@@ -394,7 +396,7 @@ pub fn reduce(items: &Items, msg: &Value) -> Items {
                 if text.is_empty() && images.is_empty() {
                     return items.clone();
                 }
-                return push(items, ChatItem::User { id: nid(), uuid, text, images });
+                return push(items, ChatItem::User { id: nid(), uuid, text, images, time });
             }
             let mut out = items.clone();
             for r in results {
@@ -506,9 +508,18 @@ pub fn reduce(items: &Items, msg: &Value) -> Items {
     }
 }
 
+/// When a user message was sent: history carries its transcript timestamp (possibly null), live
+/// messages have none and are stamped now.
+fn sent_at(msg: &Value) -> Option<i64> {
+    match msg.get("timestamp") {
+        None => Some(now_ms()),
+        Some(v) => v.as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|d| d.timestamp_millis()),
+    }
+}
+
 /// A history message as the reducer reads it.
 pub fn history_to_msg(m: &HistoryMessage) -> Value {
-    json!({ "type": m.kind, "uuid": m.uuid, "message": m.message, "parent_tool_use_id": m.parent_tool_use_id })
+    json!({ "type": m.kind, "uuid": m.uuid, "message": m.message, "parent_tool_use_id": m.parent_tool_use_id, "timestamp": m.timestamp })
 }
 
 // ---------------------------------------------------------------------------
@@ -1031,7 +1042,7 @@ mod tests {
     }
 
     fn hist(kind: &str, message: Value) -> HistoryMessage {
-        HistoryMessage { kind: kind.into(), uuid: None, message, parent_tool_use_id: None }
+        HistoryMessage { kind: kind.into(), uuid: None, message, parent_tool_use_id: None, timestamp: None }
     }
 
     fn resumed() -> Items {

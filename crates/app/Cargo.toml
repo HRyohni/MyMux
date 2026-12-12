@@ -31,7 +31,6 @@ two-face = { version = "0.4", default-features = false, features = ["syntect-fan
 rusty-leveldb = "3"
 sys-locale = "0.3"
 arboard = { version = "3", default-features = false }
-open = "5"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 

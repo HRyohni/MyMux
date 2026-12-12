@@ -417,11 +417,14 @@ pub fn Sidebar() -> Element {
             div { class: "px-3 pb-2 flex gap-1.5 border-t border-border pt-2",
                 button {
                     title: t("Novi razgovor (Ctrl+N)"),
-                    class: if welcome_active { "flex-1 flex items-center gap-2 px-3 py-2 rounded-lg text-[13px] border transition bg-bg-elev2 border-border-strong text-fg" } else { "flex-1 flex items-center gap-2 px-3 py-2 rounded-lg text-[13px] border transition border-border text-fg-muted hover:text-fg hover:bg-bg-elev2" },
+                    class: if welcome_active { "flex-1 min-w-0 overflow-hidden whitespace-nowrap flex items-center gap-2 px-3 py-2 rounded-lg text-[13px] border transition bg-bg-elev2 border-border-strong text-fg" } else { "flex-1 min-w-0 overflow-hidden whitespace-nowrap flex items-center gap-2 px-3 py-2 rounded-lg text-[13px] border transition border-border text-fg-muted hover:text-fg hover:bg-bg-elev2" },
                     onclick: move |_| STORE.write().set_pane_session(&fp1, None),
                     Icon { svg: icons::PLUS, size: 15 }
                     " "
                     {t("Novi razgovor")}
+                }
+                button { class: "{icon_btn} border border-border", title: t("Nova aplikacija: ideja → arhitektura → maketa → izrada"), onclick: move |_| *super::new_app::NEW_APP_OPEN.write() = true,
+                    Icon { svg: icons::ROCKET, size: 15 }
                 }
                 button { class: "{icon_btn} border border-border", title: t("Podijeli desno (Ctrl+\\)"), onclick: move |_| { STORE.write().split_pane(&fp2, Dir::Horizontal); },
                     Icon { svg: icons::COLUMNS_2, size: 15 }

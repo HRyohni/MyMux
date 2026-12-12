@@ -53,7 +53,7 @@ pub fn get_lang() -> Lang {
 
 fn english() -> &'static HashMap<&'static str, &'static str> {
     static EN: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-    EN.get_or_init(|| en::MAIN.iter().chain(en::UI).chain(en::CHAT).chain(en::WORKBENCH).copied().collect())
+    EN.get_or_init(|| en::MAIN.iter().chain(en::UI).chain(en::CHAT).chain(en::WORKBENCH).chain(en::NEW_APP).copied().collect())
 }
 
 /// Translates a Croatian string.

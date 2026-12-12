@@ -45,6 +45,7 @@ pub enum Cmd {
     ToggleSound,
     Guide,
     Group(String),
+    NewApp,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -128,6 +129,10 @@ pub fn command_entries(keys: &Keymap, groups: &[(String, String)]) -> Vec<Entry>
         cmd("zoomReset", t("Izvorna veličina prikaza"), "zoom reset font size", Cmd::ZoomReset),
         cmd("sound", t("Uključi/isključi zvuk kad Claude završi"), "sound mute", Cmd::ToggleSound),
         cmd("guide", t("Pokaži vodič"), "guide tour help", Cmd::Guide),
+        Entry {
+            detail: t("ideja → arhitektura → UI maketa → izrada"),
+            ..cmd("newApp", t("Nova aplikacija…"), "new app application project idea brief architecture mockup", Cmd::NewApp)
+        },
     ]);
     out.extend(groups.iter().enumerate().map(|(i, (id, name))| Entry {
         shortcut: (i < 9).then(|| format!("Ctrl+{}", i + 1)),

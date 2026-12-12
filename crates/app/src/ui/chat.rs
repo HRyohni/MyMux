@@ -338,6 +338,7 @@ pub fn Chat(session_id: String, pane_id: String) -> Element {
                 },
             }
         }
+        super::new_app::AppStepper { session_id: sid.clone(), cwd: meta.cwd.clone(), running: meta.running, ended: meta.ended }
         PromptStrip { items: shared.clone(), scroll_id: scroll_id.clone() }
         div { class: "relative flex-1 min-h-0 flex flex-col",
         div { id: "{scroll_id}", "data-stick": "1", "data-selbubble": "chat:{sid}", class: "flex-1 overflow-y-auto",

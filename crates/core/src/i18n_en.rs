@@ -897,3 +897,30 @@ pub(crate) static WORKBENCH: &[(&str, &str)] = &[
     (r"Limiti sada", r"Limits now"),
     (r"{n} transkripata iz ~/.claude/projects", r"{n} transcripts from ~/.claude/projects"),
 ];
+
+// "Nova aplikacija" (new app flow: brief → architecture → mockup → build).
+pub(crate) static NEW_APP: &[(&str, &str)] = &[
+    (r"Nova aplikacija", r"New application"),
+    (r"Nova aplikacija…", r"New application…"),
+    (r"Nova aplikacija: ideja → arhitektura → maketa → izrada", r"New application: idea → architecture → mockup → build"),
+    (r"ideja → arhitektura → UI maketa → izrada", r"idea → architecture → UI mockup → build"),
+    (r"Ideja", r"Idea"),
+    (r"Arhitektura", r"Architecture"),
+    (r"UI maketa", r"UI mockup"),
+    (r"Izrada", r"Build"),
+    (r"Aplikacija nije pokrenuta", r"The application was not started"),
+    (r"Mapa projekata", r"Projects folder"),
+    (r"Naziv (nova podmapa; prazno = ova mapa)", r"Name (new subfolder; empty = this folder)"),
+    (r"(postoji)", r"(exists)"),
+    (r"(nova)", r"(new)"),
+    (r"Neispravan naziv mape", r"Invalid folder name"),
+    (r"Ideja u jednoj rečenici (neobavezno)", r"The idea in one sentence (optional)"),
+    (r"npr. aplikacija za očitanje brojila na terenu", r"e.g. an app for reading meters in the field"),
+    (r"Napravi git repozitorij (git init), ako ga nema", r"Create a git repository (git init) if there is none"),
+    (r"Kreni: 1 Ideja", r"Start: 1 Idea"),
+    (r"{step}: gotovo. Klik ponovno pokreće korak.", r"{step}: done. Click to run the step again."),
+    (r"Pokreni korak: {step}", r"Run step: {step}"),
+    (r"Otvori {file} u browser panelu", r"Open {file} in the browser panel"),
+    (r"Osvježi korake", r"Refresh steps"),
+    (r"Sakrij korake aplikacije za ovu mapu", r"Hide the app steps for this folder"),
+];

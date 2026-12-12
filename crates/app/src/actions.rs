@@ -415,6 +415,75 @@ pub fn toggle_pick(session_id: &str) {
     browser().pick(session_id, !picking);
 }
 
+/// "Nova aplikacija": creates the project folder (optionally a git repository), opens a
+/// conversation there with the stepper and starts step 1 (the `app-brief` skill).
+pub async fn new_app(dir: std::path::PathBuf, git_init: bool, idea: String) -> Result<SessionMeta> {
+    let d = dir.clone();
+    blocking(move || crate::state::new_app::prepare_folder(&d, git_init)).await?;
+    let cwd = dir.to_string_lossy().into_owned();
+    crate::state::new_app::register(&cwd);
+    let title = dir.file_name().map(|n| n.to_string_lossy().into_owned());
+    let meta = open_session(Place::Focused, CreateSessionOptions { title, ..session_defaults(&cwd) }, false).await?;
+    send_step(&meta.id, crate::state::new_app::Step::Idea, &idea);
+    Ok(meta)
+}
+
+/// Sends the prompt of one step of "Nova aplikacija" to a conversation.
+pub fn send_step(session_id: &str, step: crate::state::new_app::Step, idea: &str) {
+    use crate::state::new_app::{step_prompt, Step};
+    if step == Step::Build {
+        if let Some(cwd) = STORE.read().sessions.get(session_id).map(|s| s.meta.cwd.clone()) {
+            return start_build(&cwd);
+        }
+    }
+    if let Err(e) = agent().send(session_id, &step_prompt(step, idea), vec![], false) {
+        info(session_id, tv("Poruka nije poslana: {error}", &[("error", &err_text(&e))]), InfoLevel::Error);
+    }
+}
+
+/// Step 4 "Izrada" of a planned app in `cwd`: builds from docs/brief.md, docs/architecture.md,
+/// docs/adr and docs/mockups, split by the architecture's modules.
+///
+/// For now it sends the build prompt to the conversation open in `cwd` (the focused one first),
+/// opening one if there is none. This is the single hand-off point for the lead/worker mode
+/// ("Novi voditelj"): once that exists, point this function at it with the same prompt.
+pub fn start_build(cwd: &str) {
+    crate::state::new_app::mark_build_started(cwd);
+    let same = |a: &str| a.replace('\\', "/").trim_end_matches('/').eq_ignore_ascii_case(cwd.replace('\\', "/").trim_end_matches('/'));
+    let target = {
+        let st = STORE.read();
+        let focused = st.focused_session().filter(|id| st.sessions.get(id).is_some_and(|s| same(&s.meta.cwd) && !s.meta.ended));
+        focused.or_else(|| st.order.iter().find(|id| st.sessions.get(*id).is_some_and(|s| same(&s.meta.cwd) && !s.meta.ended)).cloned())
+    };
+    let prompt = crate::state::new_app::build_prompt();
+    match target {
+        Some(id) => {
+            if let Err(e) = agent().send(&id, &prompt, vec![], false) {
+                info(&id, tv("Poruka nije poslana: {error}", &[("error", &err_text(&e))]), InfoLevel::Error);
+            }
+        }
+        None => {
+            let cwd = cwd.to_string();
+            spawn(async move {
+                match open_session(Place::Focused, session_defaults(&cwd), false).await {
+                    Ok(meta) => {
+                        if let Err(e) = agent().send(&meta.id, &prompt, vec![], false) {
+                            info(&meta.id, tv("Poruka nije poslana: {error}", &[("error", &err_text(&e))]), InfoLevel::Error);
+                        }
+                    }
+                    Err(e) => tracing::warn!("build conversation not opened: {e:#}"),
+                }
+            });
+        }
+    }
+}
+
+/// Shows a file the app flow made (architecture.html, the mockup) in the conversation's browser panel.
+pub fn show_in_panel(session_id: &str, cwd: &str, rel: &str) {
+    STORE.write().set_browser_open(session_id, true);
+    browser().open_file(session_id, Some(std::path::Path::new(cwd).join(rel).to_string_lossy().into_owned()));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

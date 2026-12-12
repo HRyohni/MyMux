@@ -1,0 +1,68 @@
+<!doctype html>
+<!-- data-level: "wire" (grey wireframe) until the user approves the layout, then "styled".
+     data-allow-styled="false" hides the Wireframe/Stil toggle while still in wireframe phase. -->
+<html lang="hr" data-level="wire" data-allow-styled="false">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Maketa: Naziv aplikacije</title>
+  <link rel="stylesheet" href="kit/wire.css">
+  <style>
+    /* Project tweaks for the styled level only, e.g.:
+    html[data-level="styled"] { --wf-accent: #0f766e; } */
+  </style>
+</head>
+<!-- data-device: phone | tablet | desktop -->
+<body data-device="phone">
+
+  <section data-screen="popis" data-title="Popis" data-start data-states="puno,prazno">
+    <div class="wf-bar" data-wf="popis.traka">Naslov <span class="wf-spacer"></span><span class="wf-icon"></span></div>
+    <div class="wf-pad wf-col wf-scroll">
+      <div class="wf-input" data-wf="popis.trazilica">🔍 Traži…</div>
+      <div data-state="puno" class="wf-list" data-wf="popis.lista">
+        <div class="wf-item" data-go="detalj" data-repeat="6">
+          <span class="wf-avatar"></span>
+          <div class="wf-grow"><b>{{name}}</b><div class="wf-muted">{{address}}</div></div>
+          <span class="wf-badge">{{status}}</span>
+        </div>
+      </div>
+      <div data-state="prazno" class="wf-card wf-col wf-center" style="min-height:200px">
+        <b>Još nema stavki</b><span class="wf-muted">Dodaj prvu gumbom +</span>
+      </div>
+      <div class="wf-note">Napomena za korisnika: ovdje ide …</div>
+    </div>
+    <button class="wf-fab" data-go="novo" aria-label="Dodaj">+</button>
+    <nav class="wf-tabbar"><span class="on">▢<br>Popis</span><span data-go="postavke">▢<br>Postavke</span></nav>
+  </section>
+
+  <section data-screen="detalj" data-title="Detalj">
+    <div class="wf-bar"><span data-back>‹</span> Detalj</div>
+    <div class="wf-pad wf-col">
+      <div class="wf-img"><span>fotografija</span></div>
+      <div class="wf-h2">{{name}}</div>
+      <div class="wf-muted">{{address}} · {{date}}</div>
+      <div class="wf-lines"><i></i><i></i><i></i></div>
+      <button class="wf-btn primary block big" data-go="novo">Glavna radnja</button>
+    </div>
+  </section>
+
+  <section data-screen="novo" data-title="Novo">
+    <div class="wf-bar"><span data-back>‹</span> Novo</div>
+    <div class="wf-pad wf-col">
+      <span class="wf-label">Polje</span><input class="wf-input" placeholder="…">
+      <span class="wf-label">Napomena</span><textarea class="wf-input"></textarea>
+      <button class="wf-btn primary block big" data-go="popis" data-label="Spremi">Spremi</button>
+    </div>
+  </section>
+
+  <section data-screen="postavke" data-title="Postavke">
+    <div class="wf-bar">Postavke</div>
+    <div class="wf-pad wf-col">
+      <div class="wf-row"><span class="wf-grow">Opcija</span><span class="wf-toggle on"></span></div>
+    </div>
+    <nav class="wf-tabbar"><span data-go="popis">▢<br>Popis</span><span class="on">▢<br>Postavke</span></nav>
+  </section>
+
+  <script src="kit/wire.js"></script>
+</body>
+</html>

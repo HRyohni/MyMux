@@ -21,6 +21,7 @@ pub mod inbox;
 pub mod kanban_panel;
 pub mod markdown;
 pub mod message;
+pub mod new_app;
 pub mod overview;
 pub mod palette;
 pub mod permission;

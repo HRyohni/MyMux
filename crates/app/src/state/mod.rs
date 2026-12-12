@@ -7,6 +7,7 @@ pub mod folder_defaults;
 pub mod inbox;
 pub mod keys;
 pub mod layout;
+pub mod new_app;
 pub mod palette;
 pub mod paths;
 pub mod reducer;

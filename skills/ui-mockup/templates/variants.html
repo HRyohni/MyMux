@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="hr" data-level="wire" data-allow-styled="false">
+<head>
+  <meta charset="utf-8">
+  <title>Varijante: Ekran</title>
+  <link rel="stylesheet" href="kit/wire.css">
+</head>
+<body data-device="phone">
+  <!-- 2-3 meaningfully different layouts of ONE screen, side by side. Clicking a title marks the pick. -->
+  <div class="wf-variants">
+    <div data-variant="A" data-title="Lista s karticama">
+      <section data-screen="a" data-title="A">
+        <div class="wf-bar">Ekran</div>
+        <div class="wf-pad wf-col">
+          <div class="wf-card" data-repeat="4"><b>{{title}}</b><div class="wf-muted">{{address}}</div></div>
+        </div>
+      </section>
+    </div>
+    <div data-variant="B" data-title="Karta + lista">
+      <section data-screen="b" data-title="B">
+        <div class="wf-bar">Ekran</div>
+        <div class="wf-map">karta</div>
+        <div class="wf-list"><div class="wf-item" data-repeat="4">{{name}}</div></div>
+      </section>
+    </div>
+    <div data-variant="C" data-title="Jedan veliki gumb">
+      <section data-screen="c" data-title="C">
+        <div class="wf-bar">Ekran</div>
+        <div class="wf-pad wf-col wf-center" style="flex:1">
+          <button class="wf-btn primary big block">Glavna radnja</button>
+          <span class="wf-muted">zadnje: {{date}}</span>
+        </div>
+      </section>
+    </div>
+  </div>
+  <script src="kit/wire.js"></script>
+</body>
+</html>

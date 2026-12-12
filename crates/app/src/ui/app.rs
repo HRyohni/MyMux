@@ -751,6 +751,9 @@ pub fn App() -> Element {
             if USAGE_OPEN() {
                 UsageModal {}
             }
+            if super::new_app::NEW_APP_OPEN() {
+                super::new_app::NewAppModal {}
+            }
             if show_guide {
                 Guide {}
             }

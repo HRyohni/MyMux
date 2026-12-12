@@ -274,10 +274,10 @@
     const src = e.button === 0 && closest(e.target, '[data-drag-kind]')
     if (src) drag = { kind: src.dataset.dragKind, value: src.dataset.dragValue, label: src.dataset.dragLabel || '', x: e.clientX, y: e.clientY, ghost: null, over: null }
   })
-  const dropAt = (x, y) => {
+  const dropAt = (kind, x, y) => {
     const el = document.elementFromPoint(x, y)
     const target = closest(el, '[data-drop]')
-    return target && target.dataset.drop.split(' ').some((d) => d.startsWith(drag.kind + ':')) ? target : null
+    return target && target.dataset.drop.split(' ').some((d) => d.startsWith(kind + ':')) ? target : null
   }
   document.addEventListener('mousemove', (e) => {
     if (!drag) return
@@ -291,7 +291,7 @@
     }
     drag.ghost.style.left = `${e.clientX + 12}px`
     drag.ghost.style.top = `${e.clientY + 8}px`
-    const over = dropAt(e.clientX, e.clientY)
+    const over = dropAt(drag.kind, e.clientX, e.clientY)
     if (over !== drag.over) {
       if (drag.over) drag.over.classList.remove('mymux-drop-over')
       if (over) over.classList.add('mymux-drop-over')
@@ -306,7 +306,7 @@
     d.ghost.remove()
     document.documentElement.classList.remove('mymux-dragging')
     if (d.over) d.over.classList.remove('mymux-drop-over')
-    const target = dropAt(e.clientX, e.clientY)
+    const target = dropAt(d.kind, e.clientX, e.clientY)
     if (!target) return
     const spec = target.dataset.drop.split(' ').find((x) => x.startsWith(d.kind + ':'))
     const ta = target.querySelector('textarea')

@@ -2,8 +2,11 @@
 
 pub mod diff;
 pub mod export;
+pub mod folder_defaults;
+pub mod inbox;
 pub mod keys;
 pub mod layout;
+pub mod palette;
 pub mod paths;
 pub mod reducer;
 pub mod settings;

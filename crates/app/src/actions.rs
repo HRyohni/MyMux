@@ -14,15 +14,52 @@ use regex::Regex;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
-/// Model, effort and tool approval from the settings: every new conversation starts with these.
-pub fn session_defaults() -> CreateSessionOptions {
-    let s = SETTINGS.read();
-    CreateSessionOptions {
-        permission_mode: Some(s.default_mode.clone()),
-        model: Some(s.default_model.clone()).filter(|m| !m.is_empty()),
-        effort: EffortLevel::parse(&s.default_effort),
-        ..Default::default()
+/// What a new conversation in `cwd` starts with: the folder's defaults over the global settings
+/// (model, effort, tool approval, thinking, fast mode, app MCP servers).
+pub fn session_defaults(cwd: &str) -> CreateSessionOptions {
+    crate::state::folder_defaults::options_for(&SETTINGS.read(), cwd)
+}
+
+/// Remembers what a conversation uses now as the defaults of its folder.
+pub fn save_folder_defaults(session_id: &str) {
+    let Some(m) = STORE.read().sessions.get(session_id).map(|s| s.meta.clone()) else { return };
+    crate::state::folder_defaults::save_for(&mut SETTINGS.write(), &m.cwd, m.model.as_deref(), m.effort, &m.permission_mode, !m.thinking_off, m.fast_mode);
+    info(session_id, tv("Spremljeno kao zadano za mapu {path}", &[("path", &m.cwd)]), InfoLevel::Info);
+}
+
+/// Saves a conversation as Markdown or HTML where the user picks.
+pub fn export_session(session_id: &str) {
+    let Some((meta, items)) = STORE.read().sessions.get(session_id).map(|s| (s.meta.clone(), s.items.clone())) else { return };
+    let bad = Regex::new(r#"[\\/:*?"<>|]+"#).unwrap();
+    let base: String = bad.replace_all(&meta.title, " ").trim().chars().take(60).collect();
+    let name = format!("{}.md", if base.is_empty() { t("razgovor") } else { base });
+    let md = crate::state::export::to_markdown(&items, &meta.title, &meta.cwd, meta.model.as_deref());
+    let sid = session_id.to_string();
+    spawn(async move {
+        let Some(path) = crate::platform::save_export_path(&name).await else { return };
+        let p = path.clone();
+        match blocking(move || mymux_store::export::write_export(&p, &md)).await {
+            Ok(()) => info(&sid, tv("Razgovor je spremljen u {path}", &[("path", &path)]), InfoLevel::Info),
+            Err(e) => info(&sid, format!("{}: {}", t("Izvoz nije uspio"), err_text(&e)), InfoLevel::Error),
+        }
+    });
+}
+
+/// Sends one message to each conversation through the normal send path (queued while one is busy).
+/// Returns how many it reached.
+pub fn broadcast(session_ids: &[String], text: &str) -> usize {
+    let text = text.trim();
+    if text.is_empty() {
+        return 0;
     }
+    let mut sent = 0;
+    for id in session_ids {
+        match agent().send(id, text, vec![], false) {
+            Ok(()) => sent += 1,
+            Err(e) => info(id, tv("Poruka nije poslana: {error}", &[("error", &err_text(&e))]), InfoLevel::Error),
+        }
+    }
+    sent
 }
 
 fn info(session_id: &str, text: impl Into<String>, level: InfoLevel) {
@@ -105,7 +142,7 @@ async fn apply_workspace(saved: SavedWorkspace) {
             effort: s.effort,
             lazy: true,
             title: s.sdk_session_id.as_ref().map(|_| s.title.clone()),
-            mcp_servers: None,
+            ..Default::default()
         };
         let key = s.key.clone();
         let title = s.title.clone();

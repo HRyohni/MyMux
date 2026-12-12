@@ -20,6 +20,7 @@ enum Status {
 fn GroupTab(id: String, name: String, index: usize, active: bool, closable: bool, count: usize, status: Option<Status>) -> Element {
     let mut editing = use_signal(|| false);
     let mut draft = use_signal(|| name.clone());
+    let mut menu = use_signal(|| None::<(f64, f64)>);
     let commit = {
         let id = id.clone();
         move || {
@@ -49,10 +50,31 @@ fn GroupTab(id: String, name: String, index: usize, active: bool, closable: bool
             }
         };
     }
-    let (i1, i2) = (id.clone(), id);
+    let (i1, i2, i3) = (id.clone(), id.clone(), id);
     rsx! {
+        if let Some((x, y)) = menu() {
+            GroupMenu {
+                id: i3.clone(),
+                x,
+                y,
+                closable,
+                on_close: move |_| menu.set(None),
+                on_rename: {
+                    let name = name.clone();
+                    move |_| {
+                        draft.set(name.clone());
+                        editing.set(true);
+                    }
+                },
+            }
+        }
         div {
-            title: format!("{} (Ctrl+{}) · {}", t(&name), index + 1, t("dvoklik za preimenovanje")),
+            title: format!("{} (Ctrl+{}) · {}", t(&name), index + 1, t("dvoklik za preimenovanje, desni klik za više")),
+            oncontextmenu: move |e: MouseEvent| {
+                e.prevent_default();
+                let p = e.client_coordinates();
+                menu.set(Some((p.x, p.y)));
+            },
             class: if active {
                 "group/tab relative flex items-center gap-1 h-7 pl-2 pr-1.5 rounded-md text-[12px] cursor-pointer select-none whitespace-nowrap transition bg-bg-elev2 text-fg border border-border-strong"
             } else {
@@ -86,6 +108,72 @@ fn GroupTab(id: String, name: String, index: usize, active: bool, closable: bool
                         STORE.write().remove_group(&i2);
                     },
                     Icon { svg: icons::X, size: 11 }
+                }
+            }
+        }
+    }
+}
+
+/// Opens "Čeka tebe"; the badge counts what waits.
+#[component]
+fn InboxButton(class: String) -> Element {
+    let n = crate::state::inbox::count(&STORE.read());
+    let key = crate::state::keys::combo_for(&SETTINGS.read().keys, crate::state::keys::ActionId::Inbox).to_string();
+    rsx! {
+        button {
+            class: "no-drag relative {class}",
+            title: format!("{} ({key})", t("Čeka tebe")),
+            onclick: move |_| STORE.write().inbox_open = true,
+            Icon { svg: super::inbox::INBOX_ICON, size: 15 }
+            if n > 0 {
+                span { class: "absolute -top-1 -right-1.5 min-w-[14px] h-[14px] px-[3px] rounded-full bg-warn text-black text-[9px] font-semibold leading-[14px] text-center tabular-nums ring-2 ring-bg-elev", "{n}" }
+            }
+        }
+    }
+}
+
+/// Right-click menu of a group tab.
+#[component]
+fn GroupMenu(id: String, x: f64, y: f64, closable: bool, on_close: EventHandler<()>, on_rename: EventHandler<()>) -> Element {
+    let item = "w-full flex items-center gap-2.5 px-3 py-1.5 text-left text-[12.5px] text-fg-muted hover:text-fg hover:bg-bg-elev2";
+    let (i1, i2) = (id.clone(), id);
+    rsx! {
+        div {
+            class: "fixed inset-0 z-30",
+            onmousedown: move |_| on_close.call(()),
+            oncontextmenu: move |e| {
+                e.prevent_default();
+                on_close.call(());
+            },
+        }
+        div { class: "fixed z-40 w-64 rounded-xl border border-border-strong bg-bg-elev shadow-2xl py-1 fade-in", style: "left: {x}px; top: {y}px",
+            button {
+                class: item,
+                onclick: move |_| {
+                    on_close.call(());
+                    STORE.write().broadcast = Some(i1.clone());
+                },
+                Icon { svg: super::inbox::SEND_ICON, size: 14 }
+                {t("Pošalji poruku svim razgovorima…")}
+            }
+            button {
+                class: item,
+                onclick: move |_| {
+                    on_close.call(());
+                    on_rename.call(());
+                },
+                Icon { svg: icons::PENCIL, size: 14 }
+                {t("Preimenuj grupu")}
+            }
+            if closable {
+                button {
+                    class: item,
+                    onclick: move |_| {
+                        on_close.call(());
+                        STORE.write().remove_group(&i2);
+                    },
+                    Icon { svg: icons::X, size: 14 }
+                    {t("Zatvori grupu")}
                 }
             }
         }
@@ -250,6 +338,7 @@ pub fn Sidebar() -> Element {
                             Icon { svg: icons::VOLUME_X, size: 15 }
                         }
                     }
+                    InboxButton { class: icon_btn.to_string() }
                     button { class: icon_btn, title: t("Pregled svih razgovora (Ctrl+Shift+O)"), onclick: move |_| STORE.write().overview_open = true,
                         Icon { svg: icons::LAYOUT_DASHBOARD, size: 15 }
                     }
@@ -285,6 +374,7 @@ pub fn Sidebar() -> Element {
                         Icon { svg: icons::VOLUME_X, size: 15 }
                     }
                 }
+                InboxButton { class: icon_btn.to_string() }
                 button { class: "no-drag {icon_btn}", title: t("Pregled svih razgovora (Ctrl+Shift+O)"), onclick: move |_| STORE.write().overview_open = true,
                     Icon { svg: icons::LAYOUT_DASHBOARD, size: 15 }
                 }
@@ -420,7 +510,7 @@ pub fn Sidebar() -> Element {
             }
 
             div { class: "px-4 py-2 text-[10.5px] text-fg-faint border-t border-border leading-relaxed",
-                {t("Ctrl+N novi · Ctrl+\\ split · Ctrl+F pretraga · Ctrl+B browser · Ctrl+T grupa · Ctrl+, postavke i svi prečaci")}
+                {t("Ctrl+K paleta · Ctrl+I čeka tebe · Ctrl+N novi · Ctrl+\\ split · Ctrl+B browser · Ctrl+, postavke i svi prečaci")}
             }
         }
     }

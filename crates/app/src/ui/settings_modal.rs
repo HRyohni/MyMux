@@ -17,13 +17,18 @@ use mymux_core::{t, tv};
 /// Keys pressed while a shortcut is being recorded (from the bridge).
 pub static KEY_RECORD: GlobalSignal<Option<(KeyLike, u64)>> = Signal::global(|| None);
 
-const TABS: &[(&str, &str)] = &[
+/// The tab the settings open on (the palette opens a given one); back to the first when they close.
+pub static SETTINGS_TAB: GlobalSignal<&'static str> = Signal::global(|| "general");
+
+/// Tab ids and labels; the palette lists them too.
+pub const TABS: &[(&str, &str)] = &[
     ("general", "Općenito"),
     ("keys", "Prečaci"),
     ("prompts", "Predlošci"),
     ("quick", "Brza pitanja"),
     ("logins", "Prijave"),
     ("layouts", "Rasporedi"),
+    ("folders", "Zadano po mapama"),
     ("mcp", "MCP serveri"),
     ("rules", "Dopuštenja i hookovi"),
     ("account", "Račun i potrošnja"),
@@ -1021,7 +1026,9 @@ fn Account(session_id: Option<String>) -> Element {
 
 #[component]
 pub fn SettingsModal(on_close: EventHandler<()>) -> Element {
-    let mut tab = use_signal(|| "general");
+    let mut tab = use_signal(|| *SETTINGS_TAB.peek());
+    use_effect(move || tab.set(*SETTINGS_TAB.read()));
+    use_drop(|| *SETTINGS_TAB.write() = "general");
     // MCP status and rules belong to a session, so they describe the one in the focused pane.
     let focused = {
         let st = STORE.read();
@@ -1051,6 +1058,7 @@ pub fn SettingsModal(on_close: EventHandler<()>) -> Element {
                         "quick" => rsx! { QuickAsks {} },
                         "logins" => rsx! { Logins {} },
                         "layouts" => rsx! { Layouts { on_close } },
+                        "folders" => rsx! { super::folder_defaults::FolderDefaultsTab {} },
                         "rules" => rsx! { Rules { cwd: cwd.clone() } },
                         _ => rsx! { Account { session_id: live.clone() } },
                     }

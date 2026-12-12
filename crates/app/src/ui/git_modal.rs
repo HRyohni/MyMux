@@ -114,7 +114,7 @@ pub fn GitModal(cwd: String, pane_id: String, mode: String, on_close: EventHandl
                 Box::pin(async move {
                     let path = mymux_store::git::git_worktree(&cwd, &b).await?;
                     let new_pane = STORE.write().split_pane(&pane, Dir::Horizontal);
-                    open_session(Place::Pane(new_pane), CreateSessionOptions { cwd: path.clone(), permission_mode: Some(mode), ..session_defaults() }, false).await?;
+                    open_session(Place::Pane(new_pane), CreateSessionOptions { permission_mode: Some(mode), ..session_defaults(&path) }, false).await?;
                     on_close.call(());
                     Ok(tv("Worktree je na {path}", &[("path", &path)]))
                 }),

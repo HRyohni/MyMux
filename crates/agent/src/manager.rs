@@ -10,12 +10,14 @@ use mymux_core::types::*;
 use mymux_core::{t, tv, AgentEvent, BrowserHost, EventSender};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
+
+mod team;
 
 pub const DEFAULT_TITLE: &str = "Novi razgovor";
 
@@ -213,6 +215,10 @@ struct State {
     /// Keyed by the CLI's request id, which the UI answers with.
     elicitations: HashMap<String, PendingElicitation>,
     logins: HashMap<String, PendingLogin>,
+    /// Team trees by team id.
+    teams: HashMap<String, mymux_core::team::Team>,
+    /// Keyed by decision id.
+    decisions: HashMap<String, team::PendingDecision>,
 }
 
 struct Inner {
@@ -220,6 +226,7 @@ struct Inner {
     browser: Arc<dyn BrowserHost>,
     handle: Handle,
     state: Mutex<State>,
+    max_workers: AtomicUsize,
 }
 
 type Out = Vec<AgentEvent>;
@@ -267,7 +274,7 @@ impl AgentManager {
     /// `browser` serves the mymux browser tools; `events` receives everything the UI must show.
     /// Must be created inside a tokio runtime.
     pub fn new(events: EventSender, browser: Arc<dyn BrowserHost>) -> Self {
-        Self { inner: Arc::new(Inner { events, browser, handle: Handle::current(), state: Mutex::default() }) }
+        Self { inner: Arc::new(Inner { events, browser, handle: Handle::current(), state: Mutex::default(), max_workers: AtomicUsize::new(team::DEFAULT_MAX_WORKERS) }) }
     }
 
     pub fn create_session(&self, opts: CreateSessionOptions) -> Result<SessionMeta> {
@@ -286,6 +293,7 @@ impl AgentManager {
             thinking_off: opts.thinking_off,
             fast_mode: opts.fast_mode.unwrap_or(false),
             created_at: now_ms(),
+            team: opts.team.clone(),
             ..Default::default()
         };
         let session = Session {
@@ -301,7 +309,14 @@ impl AgentManager {
             approved_logins: HashSet::new(),
         };
         Ok(self.inner.with(|st, out| {
+            let role = session.meta.team.clone();
+            if let Some(role) = &role {
+                team::bind(st, &id, &session.meta.title, role);
+            }
             st.sessions.insert(id.clone(), session);
+            if let Some(role) = &role {
+                team::emit(st, &role.team, mymux_core::team::TeamChange::Updated, out);
+            }
             // Restored conversations wait for a prompt; ones the user just opened start right away.
             if !opts.lazy {
                 if let Err(e) = ensure(&self.inner, st, &id, out) {
@@ -381,6 +396,9 @@ impl AgentManager {
                 rt.proc.close();
             }
             drop_pending(st, |sid| sid == session_id, out);
+            if let Some(role) = &s.meta.team {
+                team::on_closed(st, role, out);
+            }
         })
     }
 
@@ -768,7 +786,8 @@ fn ensure(inner: &Arc<Inner>, st: &mut State, id: &str, out: &mut Out) -> Result
     if let Some(rt) = &s.rt {
         return Ok(rt.clone());
     }
-    let rt = start(inner, s)?;
+    let rt = start(inner, st, &st.sessions[id])?;
+    let s = must(st, id)?;
     s.rt = Some(rt.clone());
     s.meta.asleep = false;
     s.meta.ended = false;
@@ -778,7 +797,7 @@ fn ensure(inner: &Arc<Inner>, st: &mut State, id: &str, out: &mut Out) -> Result
     Ok(rt)
 }
 
-fn start(inner: &Arc<Inner>, s: &Session) -> Result<Arc<Runtime>> {
+fn start(inner: &Arc<Inner>, st: &State, s: &Session) -> Result<Arc<Runtime>> {
     let id = s.meta.id.clone();
     let events = inner.events.clone();
     let sid = id.clone();
@@ -790,7 +809,14 @@ fn start(inner: &Arc<Inner>, s: &Session) -> Result<Arc<Runtime>> {
     for name in &s.approved_logins {
         browser.approve_for_session(name);
     }
-    let tools = Arc::new(SessionTools { inner: Arc::downgrade(inner), session_id: id.clone(), owner, browser });
+    let role = s.meta.team.clone();
+    let mut append = system_prompt_append();
+    if let Some(r) = &role {
+        append = format!("{append}
+
+{}", team::prompt_for(st, r, inner.max_workers.load(Ordering::Relaxed)));
+    }
+    let tools = Arc::new(SessionTools { inner: Arc::downgrade(inner), session_id: id.clone(), owner, browser, role });
     let opts = CliOptions {
         cwd: s.meta.cwd.clone(),
         resume: s.meta.sdk_session_id.clone(),
@@ -799,7 +825,7 @@ fn start(inner: &Arc<Inner>, s: &Session) -> Result<Arc<Runtime>> {
         effort: s.want.effort.map(|e| e.as_str().to_string()),
         mcp_servers: to_mcp_config(s.want.mcp_servers.as_ref()),
         sdk_mcp_servers: vec![mcp::SERVER_NAME.into()],
-        append_system_prompt: Some(system_prompt_append()),
+        append_system_prompt: Some(append),
         prompt_suggestions: true,
         // The UI stops background tasks one by one, so Stop only ends the current turn.
         per_task_stop_affordance: true,
@@ -986,6 +1012,7 @@ fn on_message(inner: &Arc<Inner>, id: &str, rt: &Arc<Runtime>, msg: Value) {
         }
         handle(inner, s, rt, &msg, out);
         out.push(AgentEvent::Message { session_id: id.to_string(), msg });
+        team::sync(st, id, out);
     });
 }
 
@@ -1200,6 +1227,8 @@ struct SessionTools {
     /// Tells this process's pending sign-ins apart from those of a later one.
     owner: u64,
     browser: BrowserTools,
+    /// Lead or worker: decides which team tools it has.
+    role: Option<mymux_core::team::TeamRole>,
 }
 
 /// Asks through the chat: a `Login` event shows the card, `answer_login` replies.
@@ -1234,6 +1263,11 @@ impl ToolServer for SessionTools {
             description: t("Pošalji poruku drugom razgovoru (id iz session_list). Ako taj razgovor trenutno radi, poruka čeka u njegovom redu. Odgovor ne stiže automatski: zamoli primatelja da ti odgovori istim alatom ako ga trebaš."),
             input_schema: mcp::object(&[("id", json!({ "type": "string" }), true), ("message", json!({ "type": "string", "minLength": 1 }), true)]),
         });
+        match &self.role {
+            Some(r) if r.is_lead() => v.extend(team::lead_defs()),
+            Some(_) => v.extend(team::worker_defs()),
+            None => {}
+        }
         v
     }
 
@@ -1243,6 +1277,11 @@ impl ToolServer for SessionTools {
         }
         let inner = self.inner.upgrade().ok_or_else(|| anyhow!(t("Sesija miruje")))?;
         let me = self.session_id.as_str();
+        if let Some(role) = &self.role {
+            if let Some(r) = team::call(&inner, me, role, name, &args).await {
+                return r;
+            }
+        }
         match name {
             "session_list" => {
                 let rows: Vec<String> = inner.with(|st, _| {

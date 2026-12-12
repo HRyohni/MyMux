@@ -7,7 +7,7 @@ use super::icons;
 use super::login_card::answer_login;
 use super::permission::answer_permission;
 use crate::runtime::{js, STORE};
-use crate::state::inbox::{answer, collect, kind_label, summary, InboxAnswer, InboxItem, InboxKey, InboxKind};
+use crate::state::inbox::{answer, collect, kind_label, pick, summary, InboxAnswer, InboxItem, InboxKey, InboxKind};
 use dioxus::prelude::*;
 use mymux_core::t;
 
@@ -21,6 +21,7 @@ pub fn apply(a: InboxAnswer) {
         InboxAnswer::Permission { session_id, request_id, answer } => answer_permission(&session_id, &request_id, answer),
         InboxAnswer::Elicitation { session_id, request_id, answer } => answer_elicitation(&session_id, &request_id, answer),
         InboxAnswer::Login { session_id, request_id, answer } => answer_login(&session_id, &request_id, answer),
+        InboxAnswer::Decision { team, worker, choice } => super::team_panel::answer_decision(&team, &worker, choice),
         InboxAnswer::Read(sid) => STORE.write().mark_read(&sid),
     }
 }
@@ -31,6 +32,7 @@ fn icon_of(kind: &InboxKind) -> (&'static str, &'static str) {
         InboxKind::Question(_) => (icons::MESSAGE_CIRCLE_QUESTION, "text-accent"),
         InboxKind::Plan(_) => (icons::CLIPBOARD_LIST, "text-accent"),
         InboxKind::Elicitation(_) => (icons::PLUG, "text-accent"),
+        InboxKind::Decision { .. } => (super::team_panel::TEAM_ICON, "text-danger"),
         InboxKind::Finished { is_error: false } => (icons::CIRCLE_CHECK, "text-ok"),
         InboxKind::Finished { is_error: true } => (icons::ALERT_CIRCLE, "text-danger"),
     }
@@ -101,6 +103,10 @@ pub fn InboxModal(on_close: EventHandler<()>) -> Element {
                     }
                 }
                 Key::Character(c) => {
+                    if let Some(a) = c.parse::<usize>().ok().and_then(|n| items.get(sel).and_then(|i| crate::state::inbox::pick(i, n))) {
+                        e.prevent_default();
+                        return apply(a);
+                    }
                     let k = match c.to_lowercase().as_str() {
                         "y" => InboxKey::Allow,
                         "n" => InboxKey::Deny,
@@ -161,6 +167,28 @@ pub fn InboxModal(on_close: EventHandler<()>) -> Element {
                                             div { class: "mt-0.5 truncate text-[11px] text-fg-faint", title: "{item.cwd}", "{place}" }
                                         }
                                         div { class: "shrink-0 flex items-center gap-1 self-center",
+                                            if let InboxKind::Decision { decision, .. } = &item.kind {
+                                                for (n, o) in decision.options.iter().enumerate() {
+                                                    {
+                                                        let it = item.clone();
+                                                        rsx! {
+                                                            button {
+                                                                key: "o{n}",
+                                                                class: "h-6 max-w-32 px-1.5 rounded-md border border-border text-[11px] text-fg-muted hover:text-fg hover:bg-bg-elev flex items-center gap-1",
+                                                                title: "{o} ({n + 1})",
+                                                                onclick: move |e| {
+                                                                    e.stop_propagation();
+                                                                    if let Some(a) = pick(&it, n + 1) {
+                                                                        apply(a);
+                                                                    }
+                                                                },
+                                                                kbd { class: "font-mono text-[10px] text-fg-faint", "{n + 1}" }
+                                                                span { class: "truncate", "{o}" }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                             for (k, key, label) in hints {
                                                 {
                                                     let it = item.clone();
@@ -202,7 +230,7 @@ pub fn InboxModal(on_close: EventHandler<()>) -> Element {
                     }
                 }
                 div { class: "px-4 py-2 border-t border-border text-[11px] text-fg-faint",
-                    {t("↑↓ odabir · Y dopusti · A dopusti i zapamti · N odbij · Enter otvori razgovor · Esc zatvori")}
+                    {t("↑↓ odabir · Y dopusti · A dopusti i zapamti · N odbij · 1–4 odluka radnika · Enter otvori razgovor · Esc zatvori")}
                 }
             }
         }

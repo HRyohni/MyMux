@@ -71,7 +71,7 @@ pub fn step_prompt(step: Step, idea: &str) -> String {
 /// Step 4 in the same conversation, until the lead/worker mode takes it over (see `actions::start_build`).
 pub fn build_prompt() -> String {
     "Korak 4: Izrada. Izgradi aplikaciju prema docs/brief.md, docs/architecture.md, docs/adr/ i docs/mockups/. \
-Podijeli posao po modulima iz arhitekture (tablica \"Moduli\"): za svaki modul plan, izrada, testovi; neovisne module radi paralelno sa subagentima. \
+Podijeli posao po modulima iz arhitekture (tablica \"Moduli\"): za svaki modul plan, izrada, testovi; svaki modul (ili skupinu malih modula) daj svom radniku alatom worker_spawn, s ovisnostima prema arhitekturi, i prati ih preko report_status. \
 Zaslone napravi kako su u maketi (docs/mockups/index.html), ali u stvarnom stacku iz ADR-ova. \
 Na kraju svakog modula i na kraju izrade javi u stilu skilla `kratko` (Ishod / Trebaš odlučiti / Rizici / Nije isprobano / Detalji)."
         .into()

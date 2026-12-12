@@ -102,6 +102,20 @@ pub fn SystemSettings() -> Element {
                     {if recording() { t("pritisni tipke…") } else { s.quick_ask_hotkey.clone() }}
                 }
             }
+            Row { label: t("Najviše radnika voditelja"), hint: t("Koliko radnika voditelj može imati istovremeno. Trošak se samo prikazuje, bez ograničenja."),
+                input {
+                    r#type: "number",
+                    min: "1",
+                    max: "20",
+                    class: "w-20 px-2 py-1 rounded-lg border border-border bg-bg text-[12.5px]",
+                    value: "{s.max_workers}",
+                    onchange: move |e| {
+                        if let Ok(n) = e.value().parse::<u32>() {
+                            SETTINGS.write().max_workers = n.clamp(1, 20);
+                        }
+                    },
+                }
+            }
             Row { label: t("Automatsko ažuriranje"), hint: t("Nova verzija se preuzme u pozadini i instalira kad zatvoriš aplikaciju."),
                 input {
                     r#type: "checkbox",

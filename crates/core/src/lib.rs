@@ -7,6 +7,7 @@ pub mod fuzzy;
 pub mod i18n;
 pub mod pie;
 pub mod search;
+pub mod team;
 pub mod types;
 
 pub use browser::BrowserHost;

@@ -127,6 +127,7 @@ fn handle_agent(ev: AgentEvent) {
         AgentEvent::Error { session_id, error } => STORE.write().add_info(&session_id, error, InfoLevel::Error),
         // Claude uses the browser: show it, also when the side panel shows the terminal or the board.
         AgentEvent::BrowserActivity { session_id } => show_side(&session_id, SideTab::Browser),
+        AgentEvent::Team { team, change } => super::team_panel::on_team(*team, change),
     }
 }
 
@@ -373,11 +374,23 @@ async fn dev_hooks() {
     let prompt = env("MYMUX_AUTOPROMPT");
     let auto_open = env("MYMUX_AUTOOPEN");
     if prompt.is_some() || auto_open.is_some() {
-        let opts = mymux_core::types::CreateSessionOptions { cwd: cwd.clone(), permission_mode: Some(env("MYMUX_MODE").unwrap_or_else(|| "default".into())), ..Default::default() };
+        // MYMUX_DEV_LEAD makes it a lead ("Voditelj") with its team diagram open.
+        let lead = env("MYMUX_DEV_LEAD").map(|_| mymux_core::team::TeamRole::lead(&uuid::Uuid::new_v4().to_string()));
+        let opts = mymux_core::types::CreateSessionOptions {
+            cwd: cwd.clone(),
+            permission_mode: Some(env("MYMUX_MODE").unwrap_or_else(|| "default".into())),
+            model: env("MYMUX_MODEL"),
+            title: lead.as_ref().map(|_| t("Voditelj")),
+            team: lead,
+            ..Default::default()
+        };
         match agent().create_session(opts) {
             Ok(meta) => {
                 dev_session = Some(meta.id.clone());
                 STORE.write().apply_meta(meta.clone());
+                if meta.team.is_some() {
+                    show_side(&meta.id, SideTab::Team);
+                }
                 if let Some(prompt) = prompt {
                     let id = meta.id.clone();
                     spawn(async move {
@@ -593,6 +606,7 @@ pub fn App() -> Element {
     use_effect(|| {
         let s = SETTINGS.read().clone();
         crate::updater::set_auto(s.auto_update);
+        agent().set_max_workers(s.max_workers as usize);
         js(format!("document.documentElement.dataset.theme = {}", js_str(&s.theme)));
         let zoom = s.zoom.clamp(0.5, 2.0);
         window().set_zoom_level(zoom);
@@ -753,6 +767,9 @@ pub fn App() -> Element {
             }
             if super::new_app::NEW_APP_OPEN() {
                 super::new_app::NewAppModal {}
+            }
+            if let Some(lead) = super::team_panel::TEAM_FULL() {
+                super::team_panel::TeamFull { key: "{lead}", lead_session: lead.clone() }
             }
             if show_guide {
                 Guide {}

@@ -2,6 +2,8 @@
 
 use crate::types::*;
 
+// Meta is the common case and goes straight into the store; boxing it would buy nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum AgentEvent {
     /// A CLI message for the conversation, or a prompt the app just sent.
@@ -19,6 +21,8 @@ pub enum AgentEvent {
     Error { session_id: String, error: String },
     /// A browser tool is working on the session's panel; the UI opens the panel.
     BrowserActivity { session_id: String },
+    /// A team's tree changed; carries the whole tree.
+    Team { team: Box<crate::team::Team>, change: crate::team::TeamChange },
 }
 
 /// The agent and the UI live on different runtimes, so events go through a callback;

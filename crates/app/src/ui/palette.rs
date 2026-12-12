@@ -67,6 +67,7 @@ fn run_command(c: Cmd) {
         Cmd::Guide => STORE.write().guide_open = true,
         Cmd::Group(id) => STORE.write().switch_group(&id),
         Cmd::NewApp => *super::new_app::NEW_APP_OPEN.write() = true,
+        Cmd::NewLead => super::team_panel::new_lead(),
     }
 }
 

@@ -21,13 +21,21 @@ pub enum SideTab {
     Browser,
     Terminal,
     Kanban,
+    /// The team diagram of a lead conversation (its default tab).
+    Team,
 }
 
 /// Session id -> the tab its side panel shows.
 pub static SIDE_TABS: GlobalSignal<HashMap<String, SideTab>> = Signal::global(HashMap::new);
 
 pub fn side_tab(session_id: &str) -> SideTab {
-    SIDE_TABS.peek().get(session_id).copied().unwrap_or_default()
+    SIDE_TABS.peek().get(session_id).copied().unwrap_or_else(|| default_tab(session_id))
+}
+
+/// Lead conversations open on their team diagram.
+fn default_tab(session_id: &str) -> SideTab {
+    let lead = STORE.peek().sessions.get(session_id).and_then(|s| s.meta.team.as_ref()).is_some_and(|r| r.is_lead());
+    if lead { SideTab::Team } else { SideTab::Browser }
 }
 
 /// Opens the side panel on `tab`.
@@ -53,7 +61,9 @@ pub fn toggle_kanban(session_id: &str) {
 
 #[component]
 pub fn SidePanel(session_id: String, cwd: String) -> Element {
-    let tab = SIDE_TABS.read().get(&session_id).copied().unwrap_or_default();
+    let is_lead = STORE.read().sessions.get(&session_id).and_then(|s| s.meta.team.as_ref()).is_some_and(|r| r.is_lead());
+    let tab = SIDE_TABS.read().get(&session_id).copied().unwrap_or(if is_lead { SideTab::Team } else { SideTab::Browser });
+    let tab = if tab == SideTab::Team && !is_lead { SideTab::Browser } else { tab };
     let terms = TERMS.read().get(&session_id).map(|s| (s.tabs.len(), s.dock));
     // Terminals docked under the chat are not offered here.
     let term_here = matches!(terms, Some((n, super::terminal_panel::Dock::Side)) if n > 0);
@@ -65,11 +75,17 @@ pub fn SidePanel(session_id: String, cwd: String) -> Element {
             "h-6 px-2 rounded-md flex items-center gap-1.5 text-[12px] text-fg-muted hover:text-fg hover:bg-bg-elev2/60"
         }
     };
-    let (s1, s2, s3, s4) = (session_id.clone(), session_id.clone(), session_id.clone(), session_id.clone());
+    let (s1, s2, s3, s4, s5) = (session_id.clone(), session_id.clone(), session_id.clone(), session_id.clone(), session_id.clone());
     let cwd1 = cwd.clone();
     rsx! {
         div { class: "flex-1 min-h-0 flex flex-col",
             div { class: "h-8 shrink-0 flex items-center gap-0.5 px-1.5 border-b border-border bg-bg-elev",
+                if is_lead {
+                    button { class: tab_btn(tab == SideTab::Team), title: t("Tim: voditelj, radnici i njihovo stanje"), onclick: move |_| show_side(&s5, SideTab::Team),
+                        Icon { svg: super::team_panel::TEAM_ICON, size: 13 }
+                        {t("Tim")}
+                    }
+                }
                 button { class: tab_btn(tab == SideTab::Browser), onclick: move |_| show_side(&s1, SideTab::Browser),
                     Icon { svg: icons::GLOBE, size: 13 }
                     {t("Browser")}
@@ -100,6 +116,7 @@ pub fn SidePanel(session_id: String, cwd: String) -> Element {
                 SideTab::Browser => rsx! { BrowserPanel { key: "browser-{session_id}", session_id: session_id.clone() } },
                 SideTab::Terminal => rsx! { TerminalPanel { key: "term-side-{session_id}", session_id: session_id.clone(), cwd: cwd.clone(), side: true } },
                 SideTab::Kanban => rsx! { KanbanPanel { key: "kanban-{session_id}", session_id: session_id.clone(), cwd: cwd.clone() } },
+                SideTab::Team => rsx! { super::team_panel::TeamPanel { key: "team-{session_id}", session_id: session_id.clone() } },
             }
         }
     }

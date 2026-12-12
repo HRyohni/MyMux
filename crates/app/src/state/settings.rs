@@ -47,6 +47,8 @@ pub struct Settings {
     pub quick_ask_enabled: bool,
     /// Its combo ("Ctrl+Shift+Space").
     pub quick_ask_hotkey: String,
+    /// The most workers a lead ("Voditelj") runs at once.
+    pub max_workers: u32,
 }
 
 impl Default for Settings {
@@ -68,6 +70,7 @@ impl Default for Settings {
             auto_update: true,
             quick_ask_enabled: true,
             quick_ask_hotkey: crate::quick_ask::DEFAULT_HOTKEY.into(),
+            max_workers: 5,
         }
     }
 }
@@ -133,6 +136,9 @@ pub fn from_saved(saved: Option<&Value>, legacy_sound: Option<&str>, system: &st
     }
     if let Some(v) = str_of("quickAskHotkey").filter(|v| crate::quick_ask::parse_hotkey(v).is_some()) {
         s.quick_ask_hotkey = v;
+    }
+    if let Some(v) = saved.get("maxWorkers").and_then(Value::as_u64).filter(|v| (1..=20).contains(v)) {
+        s.max_workers = v as u32;
     }
     // Settings saved before the walkthrough existed mean the app is not new to this user.
     s.onboarded = saved.get("onboarded").and_then(Value::as_bool).unwrap_or(true);

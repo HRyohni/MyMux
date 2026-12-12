@@ -426,6 +426,9 @@ pub fn Sidebar() -> Element {
                 button { class: "{icon_btn} border border-border", title: t("Nova aplikacija: ideja → arhitektura → maketa → izrada"), onclick: move |_| *super::new_app::NEW_APP_OPEN.write() = true,
                     Icon { svg: icons::ROCKET, size: 15 }
                 }
+                button { class: "{icon_btn} border border-border", title: t("Novi voditelj: jedan razgovor koji pokreće i prati radnike"), onclick: move |_| super::team_panel::new_lead(),
+                    Icon { svg: super::team_panel::TEAM_ICON, size: 15 }
+                }
                 button { class: "{icon_btn} border border-border", title: t("Podijeli desno (Ctrl+\\)"), onclick: move |_| { STORE.write().split_pane(&fp2, Dir::Horizontal); },
                     Icon { svg: icons::COLUMNS_2, size: 15 }
                 }

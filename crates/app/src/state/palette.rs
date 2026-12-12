@@ -46,6 +46,8 @@ pub enum Cmd {
     Guide,
     Group(String),
     NewApp,
+    /// "Novi voditelj": a lead conversation in a new group.
+    NewLead,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -132,6 +134,10 @@ pub fn command_entries(keys: &Keymap, groups: &[(String, String)]) -> Vec<Entry>
         Entry {
             detail: t("ideja → arhitektura → UI maketa → izrada"),
             ..cmd("newApp", t("Nova aplikacija…"), "new app application project idea brief architecture mockup", Cmd::NewApp)
+        },
+        Entry {
+            detail: t("jedan razgovor koji pokreće i prati radnike, s dijagramom tima"),
+            ..cmd("newLead", t("Novi voditelj"), "new lead team workers orchestrator diagram", Cmd::NewLead)
         },
     ]);
     out.extend(groups.iter().enumerate().map(|(i, (id, name))| Entry {

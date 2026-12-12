@@ -116,6 +116,33 @@ fn check(s: &Value, v: &Value) -> Result<(), String> {
             return Err(format!("String must contain at least {m} character(s)"));
         }
     }
+    if let (Some(t), Some(m)) = (v.as_str(), s.get("maxLength").and_then(Value::as_u64)) {
+        if (t.chars().count() as u64) > m {
+            return Err(format!("String must contain at most {m} character(s)"));
+        }
+    }
+    if let Some(a) = v.as_array() {
+        if let Some(m) = s.get("minItems").and_then(Value::as_u64).filter(|m| (a.len() as u64) < *m) {
+            return Err(format!("Array must contain at least {m} element(s)"));
+        }
+        if let Some(m) = s.get("maxItems").and_then(Value::as_u64).filter(|m| (a.len() as u64) > *m) {
+            return Err(format!("Array must contain at most {m} element(s)"));
+        }
+        if let Some(item) = s.get("items") {
+            for (i, x) in a.iter().enumerate() {
+                check(item, x).map_err(|e| format!("[{i}]: {e}"))?;
+            }
+        }
+    }
+    if ty == "object" && s.get("properties").is_some() {
+        validate(s, v)?;
+        if s["additionalProperties"] == false {
+            let props = s["properties"].as_object();
+            if let Some(k) = v.as_object().into_iter().flatten().map(|(k, _)| k).find(|k| !props.is_some_and(|p| p.contains_key(*k))) {
+                return Err(format!("Unrecognized key '{k}'"));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -240,5 +267,19 @@ mod tests {
         assert!(validate(&s, &json!({ "text": "a", "n": 1.5 })).is_err());
         assert!(validate(&s, &json!({ "text": "a", "dir": "left" })).is_err());
         assert!(validate(&s, &json!({ "text": 3 })).unwrap_err().contains("Expected string, received number"));
+    }
+
+    #[test]
+    fn validates_lists_and_nested_objects() {
+        let s = object(&[
+            ("tags", json!({ "type": "array", "items": { "type": "string", "maxLength": 3 }, "maxItems": 2 }), false),
+            ("d", json!({ "type": "object", "properties": { "q": { "type": "string" } }, "required": ["q"], "additionalProperties": false }), false),
+        ]);
+        assert!(validate(&s, &json!({ "tags": ["a", "b"], "d": { "q": "x" } })).is_ok());
+        assert!(validate(&s, &json!({ "tags": ["a", "b", "c"] })).unwrap_err().contains("at most 2"));
+        assert!(validate(&s, &json!({ "tags": ["long"] })).unwrap_err().contains("[0]"));
+        assert!(validate(&s, &json!({ "tags": [1] })).is_err());
+        assert!(validate(&s, &json!({ "d": {} })).unwrap_err().contains("q: Required"));
+        assert!(validate(&s, &json!({ "d": { "q": "x", "z": 1 } })).unwrap_err().contains("Unrecognized key 'z'"));
     }
 }

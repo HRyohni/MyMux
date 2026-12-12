@@ -15,3 +15,4 @@ pub mod schedule;
 pub mod settings;
 pub mod sizes;
 pub mod store;
+pub mod team;

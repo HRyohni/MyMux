@@ -256,9 +256,11 @@ impl Browser {
         })
     }
 
+    /// Queued, not made here: creating a WebView2 inside a UI event handler (a click on "Google it")
+    /// waits on a callback that never comes and the app froze.
     pub fn new_tab(&self, session_id: &str, url: Option<String>) {
-        self.ensure(session_id);
-        let _ = self.add_tab(session_id, url.as_deref().and_then(normalize_input).as_deref());
+        let url = url.as_deref().and_then(normalize_input).unwrap_or_else(|| BLANK.to_string());
+        let _ = self.inner.tx.send(Msg::NewTab { session: session_id.to_string(), url });
     }
 
     pub fn close_tab(&self, session_id: &str, tab_id: &str) {

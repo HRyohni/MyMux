@@ -373,7 +373,7 @@ async fn dev_hooks() {
     let mut dev_session = None;
     let prompt = env("MYMUX_AUTOPROMPT");
     let auto_open = env("MYMUX_AUTOOPEN");
-    if prompt.is_some() || auto_open.is_some() {
+    if prompt.is_some() || auto_open.is_some() || env("MYMUX_AUTOURL").is_some() {
         // MYMUX_DEV_LEAD makes it a lead ("Voditelj") with its team diagram open.
         let lead = env("MYMUX_DEV_LEAD").map(|_| mymux_core::team::TeamRole::lead(&uuid::Uuid::new_v4().to_string()));
         let opts = mymux_core::types::CreateSessionOptions {
@@ -402,6 +402,14 @@ async fn dev_hooks() {
                         if let Err(e) = agent().send(&id, &prompt, images, false) {
                             tracing::warn!("autoprompt failed: {e:#}");
                         }
+                    });
+                }
+                if let Some(url) = env("MYMUX_AUTOURL") {
+                    let id = meta.id.clone();
+                    spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(800)).await;
+                        STORE.write().set_browser_open(&id, true);
+                        panel().navigate(&id, &url);
                     });
                 }
                 if let Some(path) = auto_open {

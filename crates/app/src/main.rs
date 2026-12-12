@@ -27,6 +27,7 @@ fn main() {
     if let Some(dir) = std::env::args().find_map(|a| a.strip_prefix("--user-data=").map(str::to_string)).filter(|d| !d.is_empty()) {
         std::env::set_var("MYMUX_USER_DATA", dir);
     }
+    install_crash_log();
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
     let _guard = rt.enter();
     if !platform::claim_instance(&rt) {
@@ -60,4 +61,23 @@ fn main() {
         .with_custom_index(index)
         .with_disable_context_menu(!cfg!(debug_assertions));
     dioxus::LaunchBuilder::desktop().with_cfg(cfg).launch(ui::app::App);
+}
+
+/// A release build has no console, so a panic would vanish: append it, with a backtrace, to
+/// `crash.log` in the profile folder.
+fn install_crash_log() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let bt = std::backtrace::Backtrace::force_capture();
+        let thread = std::thread::current().name().unwrap_or("?").to_string();
+        let line = format!("--- {} [{thread}] {info}
+{bt}
+", chrono::Local::now().format("%d.%m.%Y %H:%M:%S"));
+        let path = storage::data_dir().join("crash.log");
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            use std::io::Write;
+            let _ = f.write_all(line.as_bytes());
+        }
+        default(info);
+    }));
 }

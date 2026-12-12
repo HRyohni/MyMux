@@ -1,5 +1,5 @@
 //! A stand-in for the Claude Code CLI used by the agent's tests: speaks the stream-json control
-//! protocol and reacts to keywords in the prompt (perm, cancel, slow, crash, mcp:<tool>, remote-echo).
+//! protocol and reacts to keywords in the prompt (perm, cancel, slow, crash, mcp:<tool> [args:<json>], remote-echo).
 
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -127,8 +127,17 @@ impl Io {
             let r = self.wait(&id);
             self.say(&format!("cancelled:{}:{}", r["response"]["behavior"].as_str().unwrap_or_default(), r["response"]["message"].as_str().unwrap_or_default()));
         }
-        if let Some(tool) = text.split_whitespace().find_map(|w| w.strip_prefix("mcp:")) {
-            let r = self.mcp(json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": { "name": tool, "arguments": {} } }));
+        // Each `mcp:<tool>` is called in turn; an `args:{...}` after it (JSON without spaces) gives its arguments.
+        let mut calls: Vec<(&str, Value)> = vec![];
+        for w in text.split_whitespace() {
+            if let Some(tool) = w.strip_prefix("mcp:") {
+                calls.push((tool, json!({})));
+            } else if let (Some(a), Some(last)) = (w.strip_prefix("args:"), calls.last_mut()) {
+                last.1 = serde_json::from_str(a).unwrap_or_else(|_| json!({}));
+            }
+        }
+        for (tool, args) in calls {
+            let r = self.mcp(json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": { "name": tool, "arguments": args } }));
             self.say(&format!("tool:{}", r["result"]["content"][0]["text"].as_str().unwrap_or_default()));
         }
         if text.contains("slow") {

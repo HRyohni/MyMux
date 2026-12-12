@@ -11,6 +11,7 @@ use super::git_modal::GitModal;
 use super::icons;
 use super::markdown::SessionCtx;
 use super::message::{Message, MessageCtx};
+use super::login_card::LoginCard;
 use super::permission::PermissionCard;
 use super::selection_bubble::{Quote, SelectionBubble};
 use super::split::Split;
@@ -194,9 +195,9 @@ pub fn Chat(session_id: String, pane_id: String) -> Element {
     });
 
     // Follow the conversation while the view is at the bottom.
-    let shape = session.read().as_ref().map(|s| (Rc::as_ptr(&s.items) as usize, s.pending.len(), s.elicitations.len(), s.find_open));
+    let shape = session.read().as_ref().map(|s| (Rc::as_ptr(&s.items) as usize, s.pending.len(), s.elicitations.len(), s.logins.len(), s.find_open));
     use_effect(use_reactive!(|(shape)| {
-        if shape.is_some_and(|s| !s.3) {
+        if shape.is_some_and(|s| !s.4) {
             js(format!("mymuxChat.stick({})", js_str(&format!("chat-scroll-{}", session_id))));
         }
     }));
@@ -310,6 +311,9 @@ pub fn Chat(session_id: String, pane_id: String) -> Element {
                 }
                 for e in s.elicitations.iter().cloned() {
                     ElicitationCard { key: "{e.request_id}", req: e }
+                }
+                for l in s.logins.iter().cloned() {
+                    LoginCard { key: "{l.request_id}", req: l }
                 }
                 if meta.running && last_is_user {
                     div { class: "flex items-center gap-2 text-fg-faint text-[13px] pl-1",

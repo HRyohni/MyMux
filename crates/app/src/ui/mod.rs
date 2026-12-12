@@ -9,6 +9,7 @@ pub mod common;
 pub mod composer;
 pub mod diff_view;
 pub mod elicitation;
+pub mod login_card;
 pub mod file_tree;
 pub mod find_bar;
 pub mod git_modal;

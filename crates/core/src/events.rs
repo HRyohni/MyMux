@@ -12,6 +12,10 @@ pub enum AgentEvent {
     PermissionResolved { session_id: String, request_id: String },
     Elicitation(ElicitationRequest),
     ElicitationResolved { session_id: String, request_id: String },
+    /// `browser_login` waits for the user to allow signing in with a saved account.
+    Login(LoginRequest),
+    /// Answered, or dropped because the conversation or its CLI ended.
+    LoginResolved { session_id: String, request_id: String },
     Error { session_id: String, error: String },
     /// A browser tool is working on the session's panel; the UI opens the panel.
     BrowserActivity { session_id: String },

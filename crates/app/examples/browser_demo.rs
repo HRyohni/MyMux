@@ -10,7 +10,7 @@ use base64::Engine;
 use browser::{Browser, BrowserEvent};
 use dioxus::desktop::{Config, LogicalSize, WindowBuilder};
 use dioxus::prelude::*;
-use mymux_core::types::{LoginAccount, Rect};
+use mymux_core::types::Rect;
 use mymux_core::BrowserHost;
 use serde_json::json;
 use std::io::Write;
@@ -140,10 +140,7 @@ async fn agent(host: Arc<dyn BrowserHost>) {
         log(format!("downloaded file removed: {:?}", std::fs::remove_file(dl.join("mymux-demo.txt"))));
     }
     log(format!("back: {:?}", host.back(S).await));
-    if std::env::var("MYMUX_DEMO_LOGIN").is_ok() {
-        let acc = LoginAccount { name: "test".into(), origin: "https://example.com".into(), username: "me@example.com".into() };
-        log(format!("confirm_login: {}", host.confirm_login(S, &acc, "https://example.com").await));
-    }
+    log(format!("debug log (console, failed requests): {:?}", host.debug_log(S, false).await.map(|l| (l.console.len(), l.network.len()))));
     log("agent done".into());
     *AGENT_DONE.lock().unwrap() = true;
 }

@@ -4,7 +4,8 @@
 use super::Msg;
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use mymux_core::types::{BrowserState, LoginAccount, TabInfo};
+use mymux_core::debug_log::DebugLog;
+use mymux_core::types::{BrowserState, TabInfo};
 use mymux_core::BrowserHost;
 use serde_json::Value;
 use std::time::{Duration, Instant};
@@ -24,14 +25,14 @@ pub enum Cmd {
     SelectTab(String, String, Reply<Result<()>>),
     CloseTab(String, String, Reply<Result<()>>),
     TabList(String, Reply<Vec<TabInfo>>),
-    ConfirmLogin(String, LoginAccount, String, Reply<bool>),
+    DebugLog(String, bool, Reply<Result<DebugLog>>),
 }
 
 impl Cmd {
     /// The session, and whether the command uses the panel (the UI then shows it).
     pub fn session(&self) -> (&str, bool) {
         match self {
-            Cmd::State(s, _) | Cmd::TabList(s, _) => (s, false),
+            Cmd::State(s, _) | Cmd::TabList(s, _) | Cmd::DebugLog(s, ..) => (s, false),
             Cmd::Navigate(s, ..)
             | Cmd::OpenFile(s, ..)
             | Cmd::Eval(s, ..)
@@ -39,8 +40,7 @@ impl Cmd {
             | Cmd::Back(s, _)
             | Cmd::NewTab(s, ..)
             | Cmd::SelectTab(s, ..)
-            | Cmd::CloseTab(s, ..)
-            | Cmd::ConfirmLogin(s, ..) => (s, true),
+            | Cmd::CloseTab(s, ..) => (s, true),
         }
     }
 }
@@ -110,8 +110,8 @@ impl BrowserHost for Host {
         self.ask(|r| Cmd::TabList(session_id.into(), r)).await.unwrap_or_default()
     }
 
-    async fn confirm_login(&self, session_id: &str, account: &LoginAccount, origin: &str) -> bool {
-        self.ask(|r| Cmd::ConfirmLogin(session_id.into(), account.clone(), origin.into(), r)).await.unwrap_or(false)
+    async fn debug_log(&self, session_id: &str, clear: bool) -> Result<DebugLog> {
+        self.ask(|r| Cmd::DebugLog(session_id.into(), clear, r)).await?
     }
 }
 

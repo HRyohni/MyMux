@@ -3,17 +3,18 @@
 
 use crate::mcp::{self, text, ToolDef, ToolResult, ToolServer};
 use crate::process::{CliOptions, CliProcess};
-use crate::tools::BrowserTools;
+use crate::tools::{BrowserTools, LoginApprover};
 use anyhow::{anyhow, bail, Result};
 use async_trait::async_trait;
 use mymux_core::types::*;
 use mymux_core::{t, tv, AgentEvent, BrowserHost, EventSender};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::runtime::Handle;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 pub const DEFAULT_TITLE: &str = "Novi razgovor";
@@ -173,6 +174,8 @@ struct Session {
     sent: HashSet<String>,
     /// The title was set by the user, so the first prompt must not replace it.
     custom_title: bool,
+    /// Saved logins the user allowed for the whole conversation; kept when the CLI restarts.
+    approved_logins: HashSet<String>,
 }
 
 impl Session {
@@ -194,12 +197,22 @@ struct PendingElicitation {
     rt: Weak<Runtime>,
 }
 
+/// `browser_login` waiting for the login card; dropping it answers Deny.
+struct PendingLogin {
+    session_id: String,
+    account: String,
+    /// `SessionTools::owner` of the CLI process whose tool asked.
+    owner: u64,
+    tx: oneshot::Sender<LoginAnswer>,
+}
+
 #[derive(Default)]
 struct State {
     sessions: HashMap<String, Session>,
     permissions: HashMap<String, PendingPermission>,
     /// Keyed by the CLI's request id, which the UI answers with.
     elicitations: HashMap<String, PendingElicitation>,
+    logins: HashMap<String, PendingLogin>,
 }
 
 struct Inner {
@@ -241,7 +254,7 @@ fn can_sleep(st: &State, s: &Session) -> bool {
         return false;
     }
     let id = &s.meta.id;
-    !st.permissions.values().any(|p| &p.session_id == id) && !st.elicitations.values().any(|p| &p.session_id == id)
+    !st.permissions.values().any(|p| &p.session_id == id) && !st.elicitations.values().any(|p| &p.session_id == id) && !st.logins.values().any(|p| &p.session_id == id)
 }
 
 /// Cheap to clone; all clones share the same sessions.
@@ -283,6 +296,7 @@ impl AgentManager {
             interrupted: false,
             sent: HashSet::new(),
             custom_title: false,
+            approved_logins: HashSet::new(),
         };
         Ok(self.inner.with(|st, out| {
             st.sessions.insert(id.clone(), session);
@@ -332,12 +346,15 @@ impl AgentManager {
     }
 
     pub async fn interrupt(&self, session_id: &str) -> Result<()> {
-        let rt = self.inner.with(|st, _| {
+        let rt = self.inner.with(|st, out| {
             let s = must(st, session_id)?;
             if s.rt.is_some() {
                 s.interrupted = true;
             }
-            Ok::<_, anyhow::Error>(s.rt.clone())
+            let rt = s.rt.clone();
+            // Stop also turns down a sign-in that is still waiting for the user.
+            drop_logins(st, |p| p.session_id == session_id, out);
+            Ok::<_, anyhow::Error>(rt)
         })?;
         if let Some(rt) = rt {
             rt.request(json!({ "subtype": "interrupt" })).await?;
@@ -402,6 +419,23 @@ impl AgentManager {
         if let Some(rt) = p.rt.upgrade() {
             rt.proc.respond(request_id, Ok(serde_json::to_value(answer).unwrap_or(Value::Null)));
         }
+    }
+
+    /// The user's answer on a login card.
+    pub fn answer_login(&self, request_id: &str, answer: LoginAnswer) {
+        let Some(p) = self.inner.with(|st, out| {
+            let p = st.logins.remove(request_id)?;
+            if answer == LoginAnswer::Session {
+                if let Some(s) = st.sessions.get_mut(&p.session_id) {
+                    s.approved_logins.insert(p.account.clone());
+                }
+            }
+            out.push(AgentEvent::LoginResolved { session_id: p.session_id.clone(), request_id: request_id.to_string() });
+            Some(p)
+        }) else {
+            return;
+        };
+        let _ = p.tx.send(answer);
     }
 
     pub fn meta_of(&self, session_id: &str) -> Option<SessionMeta> {
@@ -713,6 +747,17 @@ fn drop_pending(st: &mut State, matches: impl Fn(&str) -> bool, out: &mut Out) {
             out.push(AgentEvent::ElicitationResolved { session_id: p.session_id, request_id: k });
         }
     }
+    drop_logins(st, |p| matches(&p.session_id), out);
+}
+
+/// Turns down waiting sign-ins (the tool hears Deny when the sender is dropped).
+fn drop_logins(st: &mut State, matches: impl Fn(&PendingLogin) -> bool, out: &mut Out) {
+    let keys: Vec<String> = st.logins.iter().filter(|(_, p)| matches(p)).map(|(k, _)| k.clone()).collect();
+    for k in keys {
+        if let Some(p) = st.logins.remove(&k) {
+            out.push(AgentEvent::LoginResolved { session_id: p.session_id, request_id: k });
+        }
+    }
 }
 
 /// The session's CLI process, started if it is asleep.
@@ -736,7 +781,14 @@ fn start(inner: &Arc<Inner>, s: &Session) -> Result<Arc<Runtime>> {
     let events = inner.events.clone();
     let sid = id.clone();
     let on_activity = Arc::new(move || events.send(AgentEvent::BrowserActivity { session_id: sid.clone() }));
-    let tools = Arc::new(SessionTools { inner: Arc::downgrade(inner), session_id: id.clone(), browser: BrowserTools::new(&id, inner.browser.clone(), on_activity) });
+    static OWNERS: AtomicU64 = AtomicU64::new(1);
+    let owner = OWNERS.fetch_add(1, Ordering::Relaxed);
+    let approver = Arc::new(LoginCard { inner: Arc::downgrade(inner), session_id: id.clone(), owner });
+    let browser = BrowserTools::new(&id, inner.browser.clone(), on_activity, approver);
+    for name in &s.approved_logins {
+        browser.approve_for_session(name);
+    }
+    let tools = Arc::new(SessionTools { inner: Arc::downgrade(inner), session_id: id.clone(), owner, browser });
     let opts = CliOptions {
         cwd: s.meta.cwd.clone(),
         resume: s.meta.sdk_session_id.clone(),
@@ -881,6 +933,7 @@ async fn pump(inner: Arc<Inner>, id: String, rt: Arc<Runtime>, mut rx: mpsc::Unb
                 out.push(AgentEvent::ElicitationResolved { session_id: p.session_id, request_id: k });
             }
         }
+        drop_logins(st, |p| p.owner == rt.tools.owner, out);
         if let Some(e) = exit_error {
             out.push(AgentEvent::Error { session_id: id.clone(), error: e });
         }
@@ -1142,7 +1195,31 @@ fn on_cancel(inner: &Arc<Inner>, rt: &Arc<Runtime>, cli_id: &str) {
 struct SessionTools {
     inner: Weak<Inner>,
     session_id: String,
+    /// Tells this process's pending sign-ins apart from those of a later one.
+    owner: u64,
     browser: BrowserTools,
+}
+
+/// Asks through the chat: a `Login` event shows the card, `answer_login` replies.
+struct LoginCard {
+    inner: Weak<Inner>,
+    session_id: String,
+    owner: u64,
+}
+
+#[async_trait]
+impl LoginApprover for LoginCard {
+    async fn ask(&self, account: &LoginAccount, url: &str) -> LoginAnswer {
+        let Some(inner) = self.inner.upgrade() else { return LoginAnswer::Deny };
+        let (tx, rx) = oneshot::channel();
+        let request_id = uuid::Uuid::new_v4().to_string();
+        inner.with(|st, out| {
+            st.logins.insert(request_id.clone(), PendingLogin { session_id: self.session_id.clone(), account: account.name.clone(), owner: self.owner, tx });
+            out.push(AgentEvent::Login(LoginRequest { request_id: request_id.clone(), session_id: self.session_id.clone(), account: account.clone(), url: url.to_string() }));
+        });
+        drop(inner);
+        rx.await.unwrap_or(LoginAnswer::Deny)
+    }
 }
 
 #[async_trait]

@@ -1,6 +1,7 @@
 //! Types and pure logic shared by every mymux crate.
 
 pub mod browser;
+pub mod debug_log;
 pub mod events;
 pub mod fuzzy;
 pub mod i18n;

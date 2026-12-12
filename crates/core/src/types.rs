@@ -517,6 +517,28 @@ pub struct LoginAccount {
     pub username: String,
 }
 
+/// Claude wants to sign in with a saved login; the chat shows a card until the user answers.
+/// Never carries the password.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginRequest {
+    pub request_id: String,
+    pub session_id: String,
+    pub account: LoginAccount,
+    /// The page the login form is on.
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LoginAnswer {
+    /// This one sign-in.
+    Once,
+    /// Every sign-in with this account until the conversation ends.
+    Session,
+    Deny,
+}
+
 /// A tab as the browser tools see it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TabInfo {

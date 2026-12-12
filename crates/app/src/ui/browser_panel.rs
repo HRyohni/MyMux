@@ -10,6 +10,8 @@ use super::icons;
 use crate::actions::{open_file_in_panel, toggle_pick};
 use crate::runtime::{browser, js_str, js_value, STORE};
 use dioxus::prelude::*;
+use crate::state::reducer::InfoLevel;
+use mymux_core::debug_log::{format_debug_log, DebugLog};
 use mymux_core::types::{DownloadInfo, Rect};
 use mymux_core::{t, tv};
 use std::collections::HashMap;
@@ -61,6 +63,29 @@ fn DownloadRow(d: DownloadInfo) -> Element {
                 }
             }
         }
+    }
+}
+
+/// How many entries of each kind the debug button puts in the message.
+const DEBUG_LIMIT: usize = 50;
+
+/// The active tab's console messages and failed requests as a block for the composer, so the user
+/// can ask about them.
+pub fn debug_block(log: &DebugLog) -> String {
+    let body = format_debug_log(log, DEBUG_LIMIT);
+    let fence = if body.contains("```") { "````" } else { "```" };
+    format!("{}
+{fence}text
+{body}
+{fence}
+
+", t("Debug iz browser panela (konzola i neuspjeli zahtjevi):"))
+}
+
+fn send_debug(session_id: &str) {
+    match browser().debug_log(session_id, false) {
+        Ok(log) => STORE.write().append_draft(session_id, &debug_block(&log)),
+        Err(e) => STORE.write().add_info(session_id, format!("{e:#}"), InfoLevel::Error),
     }
 }
 
@@ -167,6 +192,7 @@ pub fn BrowserPanel(session_id: String) -> Element {
     let s = |x: &str| x.to_string();
     let (s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16) =
         (s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid));
+    let s17 = s(&sid);
 
     let mut go = move |sid: &str| {
         let u = draft.peek().trim().to_string();
@@ -223,6 +249,13 @@ pub fn BrowserPanel(session_id: String) -> Element {
                         title: t("Pokaži element Claudeu: klik ga dodaje u poruku, držanje otvara brza pitanja, Esc odustaje (Ctrl+Shift+E)"),
                         onclick: move |_| toggle_pick(&s5),
                         Icon { svg: icons::CROSSHAIR, size: 15 }
+                    }
+                    button {
+                        class: btn,
+                        disabled: url.is_empty() || active_code.is_some(),
+                        title: t("Pošalji debug u chat: poruke konzole i neuspjele zahtjeve ove stranice dodaje u poruku"),
+                        onclick: move |_| send_debug(&s17),
+                        Icon { svg: icons::BUG, size: 15 }
                     }
                     button { class: btn, title: t("Otvori datoteku (PDF, DOCX, PPTX, slika…)"), onclick: move |_| browser().open_file(&s6, None),
                         Icon { svg: icons::FILE_UP, size: 15 }

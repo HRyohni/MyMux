@@ -4,6 +4,8 @@
 // the page in the chat. WebView2 has no isolated world, so the script keeps everything in a closure and a
 // closed shadow root, keeps its own copies of the natives it needs, and signs its messages with a
 // per-tab nonce the page never sees (only clicks with isTrusted reach the app).
+// In the built-in PDF viewer the selection lives inside the plugin; the app reads it there and hands
+// it to pdfSelection() below, which shows the same bubble.
 (() => {
   if (window.top !== window || window.__mymux) return
   const wv = window.chrome && window.chrome.webview
@@ -206,6 +208,10 @@
   let text = ''
   let closePie = null
   let holdTimer
+  /** The bubble shows a selection of the PDF viewer, which this page cannot see itself. */
+  let pdfText = false
+  let bubbleUsedAt = 0
+  const isPdf = document.contentType === 'application/pdf'
 
   const STYLES = `
     .b { position: fixed; display: none; gap: 2px; padding: 3px; border-radius: 10px; pointer-events: auto;
@@ -267,6 +273,7 @@
     bubble.addEventListener('click', (e) => {
       const btn = e.target.closest('button')
       if (!e.isTrusted || !btn || !text || closePie) return
+      bubbleUsedAt = Date.now()
       send({ t: 'sel', action: btn.dataset.action, text })
       hide()
       getSel()?.removeAllRanges()
@@ -297,6 +304,7 @@
   function holdForPie(e) {
     const picked = text
     hold(e, () => { bubble.style.display = 'none' }, (q) => {
+      bubbleUsedAt = Date.now()
       send({ t: 'sel', action: 'ask', text: picked, quick: q.id })
       hide()
       getSel()?.removeAllRanges()
@@ -307,9 +315,23 @@
     if (closePie) closePie()
     if (bubble) bubble.style.display = 'none'
     text = ''
+    pdfText = false
+  }
+
+  /** The PDF viewer's selection, at a point of this page (negative: unknown, so near the top). */
+  function pdfSelection(picked, x, y) {
+    // Right after a bubble click the viewer still reports the old selection; don't bring the bubble back.
+    if (closePie || picking || Date.now() - bubbleUsedAt < 400) return
+    const t = String(picked || '').trim()
+    if (!t) { if (pdfText) hide(); return }
+    const px = x >= 0 ? x : window.innerWidth / 2
+    const py = y >= 0 ? y : window.innerHeight / 3
+    place(t, { left: px, top: py - 10, bottom: py + 10, width: 0, height: 20 })
+    pdfText = true
   }
 
   function show() {
+    if (pdfText) return
     const sel = getSel()
     const picked = sel ? selText.call(sel).trim() : ''
     if (!sel || sel.rangeCount === 0 || !picked) return hide()
@@ -480,7 +502,8 @@
         if (askBtn) askBtn.title = tips.hold
       },
       pick(on) { if (on) startPick(); else stopPick() },
+      pdfSelection(picked, x, y) { if (isPdf) pdfSelection(picked, Number(x), Number(y)) },
     }),
   })
-  send({ t: 'hello' })
+  send({ t: 'hello', pdf: isPdf })
 })()

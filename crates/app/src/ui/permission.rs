@@ -27,8 +27,8 @@ fn answer(req: &PermissionRequest, a: PermissionAnswer) {
     agent().answer_permission(&req.request_id, a);
 }
 
-const PRIMARY: &str = "px-3 py-1.5 rounded-lg bg-accent text-black text-[13px] font-medium hover:brightness-110 disabled:opacity-40 disabled:hover:brightness-100";
-const SECONDARY: &str = "px-3 py-1.5 rounded-lg border border-border bg-bg-elev text-[13px] hover:bg-bg-elev2";
+pub(super) const PRIMARY: &str = "px-3 py-1.5 rounded-lg bg-accent text-black text-[13px] font-medium hover:brightness-110 disabled:opacity-40 disabled:hover:brightness-100";
+pub(super) const SECONDARY: &str = "px-3 py-1.5 rounded-lg border border-border bg-bg-elev text-[13px] hover:bg-bg-elev2";
 const FIELD: &str = "w-full bg-bg border border-border rounded-lg px-2.5 py-1.5 text-[13px] outline-none focus:border-border-strong placeholder:text-fg-faint";
 
 #[component]

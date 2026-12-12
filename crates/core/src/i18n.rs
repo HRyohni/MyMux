@@ -102,12 +102,12 @@ pub fn en_keys() -> Vec<&'static str> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::Mutex;
 
     /// The language is global, so tests that switch it take turns.
-    static LOCK: Mutex<()> = Mutex::new(());
+    pub(crate) static LOCK: Mutex<()> = Mutex::new(());
 
     fn placeholders(s: &str) -> Vec<String> {
         let re = regex::Regex::new(r"\{(\w+)\}").unwrap();

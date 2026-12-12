@@ -18,8 +18,9 @@ use dioxus::desktop::wry::{self, dpi};
 use dioxus::desktop::DesktopContext;
 use dioxus::core::{spawn, spawn_forever};
 use host::{eval_result, Cmd, Host};
+use mymux_core::debug_log::DebugLog;
 use mymux_core::types::*;
-use mymux_core::{t, tv, BrowserHost};
+use mymux_core::{t, BrowserHost};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -60,6 +61,8 @@ pub(crate) enum Msg {
     Find { session: String, tab: String, matches: u32, active: u32 },
     Download(DownloadInfo),
     ElementReady { session: String, element: ElementRef, quick: Option<String> },
+    /// The PDF viewer's frame (DevTools session `from`) reported its text selection (JSON {text, x, y}).
+    PdfSelection { session: String, tab: String, from: String, payload: String },
     Host(Cmd),
 }
 
@@ -110,7 +113,11 @@ pub struct Browser {
 /// Call it once, from the app's root component (e.g. in `use_hook`): the panel's task lives in that scope.
 pub fn init(window: DesktopContext, events: impl Fn(BrowserEvent) + 'static) -> (Browser, Arc<dyn BrowserHost>) {
     let (tx, mut rx) = unbounded_channel();
-    let data_dir = dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("mymux").join("browser");
+    // A dev/test profile (MYMUX_USER_DATA) gets its own browser profile too, apart from a running install.
+    let data_dir = match std::env::var_os("MYMUX_USER_DATA").filter(|d| !d.is_empty()) {
+        Some(dir) => PathBuf::from(dir).join("browser"),
+        None => dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("mymux").join("browser"),
+    };
     let browser = Browser {
         inner: Rc::new(Shared {
             ctx: window,
@@ -401,6 +408,19 @@ impl Browser {
         self.push_config(None);
     }
 
+    /// Recent console messages and failed requests of the active tab; `clear` starts the log afresh.
+    pub fn debug_log(&self, session_id: &str, clear: bool) -> Result<DebugLog> {
+        self.with_active(session_id, |t| {
+            let (url, title) = if t.is_blank() { Default::default() } else { (t.url(), t.title()) };
+            let log = t.debug.borrow().snapshot(&url, &title);
+            if clear {
+                t.debug.borrow_mut().clear();
+            }
+            log
+        })
+        .ok_or_else(|| anyhow!("the browser panel is not open"))
+    }
+
     /// Destroys the session's views (conversation closed).
     pub fn close_session(&self, session_id: &str) {
         let removed = self.inner.sessions.borrow_mut().remove(session_id);
@@ -587,8 +607,91 @@ impl Browser {
                 self.emit(BrowserEvent::Element { session_id: session, element, quick_id: quick });
                 let _ = self.inner.ctx.webview.focus();
             }
+            Msg::PdfSelection { session, tab, from, payload } => self.on_pdf_selection(&session, &tab, &from, &payload),
             Msg::Host(cmd) => self.on_host(cmd),
         }
+    }
+
+    /// Calls a DevTools protocol method on a tab, or on one of its attached targets (`target`).
+    async fn tab_cdp(&self, session: &str, tab: &str, target: Option<&str>, method: &str, params: Value) -> Result<Value> {
+        let (tx, rx) = oneshot::channel();
+        let found = self.with_tab(session, tab, |t| {
+            let done = move |r| {
+                let _ = tx.send(r);
+            };
+            match target {
+                Some(sid) => t.cdp_session(sid, method, &params, done),
+                None => t.cdp(method, &params, done),
+            }
+        });
+        if found.is_none() {
+            return Err(anyhow!("no tab {tab}"));
+        }
+        rx.await.map_err(|_| anyhow!("the browser panel did not answer"))?
+    }
+
+    /// The built-in PDF viewer keeps its text selection inside the plugin, out of the page script's
+    /// reach. Attaches to the viewer's frames once they exist and installs a listener there that
+    /// reports the selection after each mouse-up (see PDF_JS).
+    fn hook_pdf(&self, session: &str, tab: &str) {
+        let (b, s, t) = (self.clone(), session.to_string(), tab.to_string());
+        spawn_forever(async move {
+            for _ in 0..40 {
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                match b.try_hook_pdf(&s, &t).await {
+                    Ok(true) => return,
+                    Ok(false) => {}
+                    Err(e) => {
+                        tracing::warn!("PDF selection: {e:#}");
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
+    /// False while the viewer's frames are not there yet.
+    async fn try_hook_pdf(&self, s: &str, t: &str) -> Result<bool> {
+        let me = self.tab_cdp(s, t, None, "Target.getTargetInfo", json!({})).await.ok();
+        let me = me.as_ref().and_then(|m| m.pointer("/targetInfo/targetId")).and_then(Value::as_str).map(String::from);
+        let all = self.tab_cdp(s, t, None, "Target.getTargets", json!({})).await?;
+        let infos = all["targetInfos"].as_array().cloned().unwrap_or_default();
+        let url = self.with_tab(s, t, Tab::url).unwrap_or_default();
+        let ours = |parent: &str| match &me {
+            Some(id) => parent == id,
+            None => infos.iter().any(|i| i["targetId"] == parent && i["type"] == "page" && i["url"] == url.as_str()),
+        };
+        let Some(viewer) = infos.iter().find(|i| i["type"] == "webview" && ours(i["parentId"].as_str().unwrap_or_default())) else { return Ok(false) };
+        let Some(plugin) = infos.iter().find(|i| i["type"] == "iframe" && i["parentId"] == viewer["targetId"]) else { return Ok(false) };
+        let attach = |target: &Value| self.tab_cdp(s, t, None, "Target.attachToTarget", json!({ "targetId": target["targetId"], "flatten": true }));
+        let viewer = attach(viewer).await?["sessionId"].as_str().unwrap_or_default().to_string();
+        let plugin = attach(plugin).await?["sessionId"].as_str().unwrap_or_default().to_string();
+        self.tab_cdp(s, t, Some(&plugin), "Runtime.addBinding", json!({ "name": tab::PDF_BINDING })).await?;
+        let r = self.tab_cdp(s, t, Some(&plugin), "Runtime.evaluate", json!({ "expression": PDF_JS.replace("__BINDING__", tab::PDF_BINDING) })).await?;
+        eval_result(r)?;
+        self.with_tab(s, t, |tab| *tab.pdf.borrow_mut() = Some(tab::PdfHook { plugin, viewer }));
+        Ok(true)
+    }
+
+    /// Hands the PDF selection to the page script, which shows the "Ask mymux" bubble at that point.
+    fn on_pdf_selection(&self, session: &str, tab: &str, from: &str, payload: &str) {
+        let Some(Some(hook)) = self.with_tab(session, tab, |t| t.pdf.borrow().clone()) else { return };
+        if hook.plugin != from {
+            return;
+        }
+        let v: Value = serde_json::from_str(payload).unwrap_or_default();
+        let text = clip(v["text"].as_str().unwrap_or_default(), 20000);
+        let (x, y) = (v["x"].as_f64().unwrap_or(-1.0), v["y"].as_f64().unwrap_or(-1.0));
+        let (b, s, t) = (self.clone(), session.to_string(), tab.to_string());
+        spawn_forever(async move {
+            // The plugin sits below the viewer's toolbar.
+            let at = "(() => { const e = document.querySelector('embed'); const r = e ? e.getBoundingClientRect() : { left: 0, top: 0 }; return [r.left, r.top] })()";
+            let off = b.tab_cdp(&s, &t, Some(&hook.viewer), "Runtime.evaluate", json!({ "expression": at, "returnByValue": true })).await.and_then(eval_result).unwrap_or_default();
+            let dx = off.get(0).and_then(Value::as_f64).unwrap_or(0.0);
+            let dy = off.get(1).and_then(Value::as_f64).unwrap_or(0.0);
+            let (x, y) = if x < 0.0 || y < 0.0 { (-1.0, -1.0) } else { (x + dx, y + dy) };
+            b.with_tab(&s, &t, |tab| tab.eval(&format!("window.__mymux&&window.__mymux.pdfSelection({},{x},{y})", json!(text))));
+        });
     }
 
     /// A message from the page script of a tab (selection bubble, element picker).
@@ -596,7 +699,12 @@ impl Browser {
         let str_of = |k: &str| msg.get(k).and_then(Value::as_str).map(String::from);
         let quick = str_of("quick").filter(|q| self.inner.quick.borrow().iter().any(|(id, _)| id == q));
         match msg.get("t").and_then(Value::as_str).unwrap_or("") {
-            "hello" => self.push_config(Some((session, tab))),
+            "hello" => {
+                self.push_config(Some((session, tab)));
+                if msg.get("pdf").and_then(Value::as_bool) == Some(true) {
+                    self.hook_pdf(session, tab);
+                }
+            }
             "sel" => {
                 let text = str_of("text").unwrap_or_default();
                 if text.trim().is_empty() {
@@ -729,37 +837,10 @@ impl Browser {
                     .unwrap_or_default();
                 let _ = r.send(list);
             }
-            Cmd::ConfirmLogin(s, account, origin, r) => {
-                let url = self.with_active(&s, Tab::url).filter(|u| !u.is_empty()).unwrap_or(origin);
-                let b = self.clone();
-                spawn_forever(async move {
-                    let _ = r.send(b.confirm_login(&account, &url).await);
-                });
+            Cmd::DebugLog(s, clear, r) => {
+                let _ = r.send(self.debug_log(&s, clear));
             }
         }
-    }
-
-    /// Asks whether Claude may sign in (credentials.ts approve). Yes allows this one sign-in.
-    async fn confirm_login(&self, account: &LoginAccount, url: &str) -> bool {
-        if cfg!(debug_assertions) && std::env::var("MYMUX_AUTOANSWER").as_deref() == Ok("allow") {
-            return true;
-        }
-        let message = tv("Claude se želi prijaviti kao {user}", &[("user", &account.username)]);
-        let detail = format!(
-            "{}\n{}\n\n{}",
-            tv("Račun: {name}", &[("name", &account.name)]),
-            tv("Stranica: {url}", &[("url", &url)]),
-            t("Claude neće vidjeti lozinku, ali nakon prijave može raditi u tom računu sve što možeš i ti.")
-        );
-        let answer = rfd::AsyncMessageDialog::new()
-            .set_level(rfd::MessageLevel::Warning)
-            .set_title("mymux")
-            .set_description(format!("{message}\n\n{detail}"))
-            .set_buttons(rfd::MessageButtons::YesNo)
-            .set_parent(&*self.inner.ctx.window)
-            .show()
-            .await;
-        answer == rfd::MessageDialogResult::Yes
     }
 }
 
@@ -782,6 +863,36 @@ fn element_clip(r: Rect, sx: f64, sy: f64, vw: f64, vh: f64, dpr: f64) -> Option
     let scale = (1200.0 / (width * dpr.max(0.1))).min(1.0);
     Some(json!({ "x": x + sx, "y": y + sy, "width": width, "height": height, "scale": scale }))
 }
+
+/// Runs in the frame of the PDF viewer that hosts the plugin: after a mouse-up (or Shift/Ctrl+A) it
+/// asks the plugin for the selected text (the viewer's own getSelectedText message) and reports it
+/// with the pointer position through the DevTools binding; a click or scroll reports an empty text.
+const PDF_JS: &str = r#"(() => {
+  if (window.__mymuxPdfHooked) return true
+  window.__mymuxPdfHooked = true
+  const report = __BINDING__
+  const plugin = () => document.querySelector('embed')
+  const selected = () => new Promise((resolve) => {
+    const e = plugin()
+    if (!e || !e.postMessage) return resolve('')
+    const done = (text) => { e.removeEventListener('message', on); clearTimeout(timer); resolve(text) }
+    const on = (m) => { if (m.data && m.data.type === 'getSelectedTextReply') done(m.data.selectedText || '') }
+    const timer = setTimeout(() => done(''), 1000)
+    e.addEventListener('message', on)
+    e.postMessage({ type: 'getSelectedText' })
+  })
+  let seq = 0
+  const ask = (x, y) => {
+    const n = ++seq
+    setTimeout(async () => { const text = await selected(); if (n === seq) report(JSON.stringify({ text, x, y })) }, 40)
+  }
+  const clear = () => { seq++; report(JSON.stringify({ text: '', x: -1, y: -1 })) }
+  addEventListener('mouseup', (e) => { if (e.button === 0) ask(e.clientX, e.clientY) }, true)
+  addEventListener('keyup', (e) => { if (e.key === 'Shift' || e.shiftKey || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a')) ask(-1, -1) }, true)
+  addEventListener('mousedown', clear, true)
+  addEventListener('wheel', clear, { capture: true, passive: true })
+  return true
+})()"#;
 
 /// Find-in-page for runtimes without the WebView2 find API: (text, backwards, again) → {matches, active}.
 const FIND_JS: &str = r#"(q, back, again) => {

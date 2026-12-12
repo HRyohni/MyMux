@@ -1,7 +1,8 @@
 //! What the agent's browser tools need from the browser panel. The app implements it on top of
 //! the WebView2 views of each session (JavaScript evaluation plus the DevTools protocol).
 
-use crate::types::{BrowserState, LoginAccount, TabInfo};
+use crate::debug_log::DebugLog;
+use crate::types::{BrowserState, TabInfo};
 use anyhow::Result;
 use async_trait::async_trait;
 use serde_json::Value;
@@ -25,6 +26,6 @@ pub trait BrowserHost: Send + Sync {
     async fn select_tab(&self, session_id: &str, tab_id: &str) -> Result<()>;
     async fn close_tab(&self, session_id: &str, tab_id: &str) -> Result<()>;
     async fn tab_list(&self, session_id: &str) -> Vec<TabInfo>;
-    /// Asks the user (a native dialog) whether Claude may sign in to `origin` with `account`.
-    async fn confirm_login(&self, session_id: &str, account: &LoginAccount, origin: &str) -> bool;
+    /// Recent console messages and failed requests of the active tab; `clear` empties them afterwards.
+    async fn debug_log(&self, session_id: &str, clear: bool) -> Result<DebugLog>;
 }

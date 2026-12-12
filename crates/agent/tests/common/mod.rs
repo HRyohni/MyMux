@@ -4,6 +4,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use mymux_agent::AgentManager;
 use mymux_core::types::*;
+use mymux_core::debug_log::{ConsoleEntry, DebugLog, NetworkFailure};
 use mymux_core::{AgentEvent, BrowserHost, EventSender};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -14,6 +15,7 @@ use tokio::sync::mpsc;
 #[derive(Default)]
 pub struct FakeBrowser {
     pub cdp_calls: Mutex<Vec<String>>,
+    pub debug_clears: Mutex<Vec<bool>>,
 }
 
 #[async_trait]
@@ -61,8 +63,15 @@ impl BrowserHost for FakeBrowser {
     async fn tab_list(&self, _: &str) -> Vec<TabInfo> {
         vec![TabInfo { id: "t1".into(), title: "Example".into(), url: "https://example.com/".into(), active: true }]
     }
-    async fn confirm_login(&self, _: &str, _: &LoginAccount, _: &str) -> bool {
-        false
+    async fn debug_log(&self, _: &str, clear: bool) -> Result<DebugLog> {
+        self.debug_clears.lock().unwrap().push(clear);
+        Ok(DebugLog {
+            url: "https://example.com/".into(),
+            title: "Example".into(),
+            console: vec![ConsoleEntry { level: "error".into(), text: "boom".into(), source: Some("https://example.com/app.js:3".into()), time: "10:00:00".into() }],
+            network: vec![NetworkFailure { method: "GET".into(), url: "https://example.com/api".into(), status: Some(404), error: Some("Not Found".into()), kind: None, time: "10:00:01".into() }],
+            ..Default::default()
+        })
     }
 }
 

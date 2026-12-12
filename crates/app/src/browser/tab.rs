@@ -7,7 +7,8 @@ use anyhow::{anyhow, Result};
 use dioxus::desktop::wry::{self, NewWindowResponse, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 use mymux_core::types::{BrowserShortcut, DownloadInfo};
 use serde_json::Value;
-use std::cell::Cell;
+use mymux_core::debug_log::{self, DebugCapture};
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -18,7 +19,18 @@ use windows::core::{Interface, HSTRING, PWSTR};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
 
 const PAGE_JS: &str = include_str!("page.js");
+/// Name of the binding through which the PDF viewer's frame reports the selected text.
+pub const PDF_BINDING: &str = "__mymuxPdfSelection";
 pub const BLANK: &str = "about:blank";
+
+/// DevTools sessions of the PDF viewer's frames, attached to read the plugin's text selection.
+#[derive(Debug, Default, Clone)]
+pub struct PdfHook {
+    /// The frame that hosts the PDF plugin.
+    pub plugin: String,
+    /// The viewer page around it (toolbar), for the plugin's position.
+    pub viewer: String,
+}
 
 pub struct Tab {
     pub id: String,
@@ -29,6 +41,10 @@ pub struct Tab {
     /// The native find bar API (WebView2 runtime 1.0.2849+); None falls back to window.find.
     pub find: Option<ICoreWebView2Find>,
     pub loading: Rc<Cell<bool>>,
+    /// Console messages and failed requests of the current page.
+    pub debug: Rc<RefCell<DebugCapture>>,
+    pub pdf: RefCell<Option<PdfHook>>,
+    _receivers: Vec<ICoreWebView2DevToolsProtocolEventReceiver>,
 }
 
 impl Tab {
@@ -90,19 +106,12 @@ impl Tab {
     /// Calls a DevTools protocol method; `done` gets the parsed reply. If the call cannot even be
     /// made, `done` is dropped uncalled (a oneshot sender inside it then reports the failure).
     pub fn cdp(&self, method: &str, params: &Value, done: impl FnOnce(Result<Value>) + 'static) {
-        let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |res, json: String| {
-            done(match res {
-                Ok(()) => serde_json::from_str(&json).map_err(Into::into),
-                Err(e) => Err(anyhow!("{}", if json.is_empty() { e.message() } else { json })),
-            });
-            Ok(())
-        }));
-        let r = unsafe {
-            self.core.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(params.to_string()), &handler)
-        };
-        if let Err(e) = r {
-            tracing::warn!("CallDevToolsProtocolMethod {method}: {e}");
-        }
+        call_cdp(&self.core, None, method, params, done);
+    }
+
+    /// Like `cdp`, on a target attached with Target.attachToTarget (flatten), such as the PDF viewer's frames.
+    pub fn cdp_session(&self, session_id: &str, method: &str, params: &Value, done: impl FnOnce(Result<Value>) + 'static) {
+        call_cdp(&self.core, Some(session_id), method, params, done);
     }
 
     pub fn eval(&self, js: &str) {
@@ -165,16 +174,6 @@ pub fn create(window: &dioxus::desktop::tao::window::Window, spec: TabSpec) -> R
         .with_devtools(true)
         .with_hotkeys_zoom(false)
         .with_initialization_script(script)
-        .with_ipc_handler({
-            let (tx, s, t) = (tx.clone(), session.clone(), tab_id.clone());
-            move |req| {
-                let Ok(msg) = serde_json::from_str::<Value>(req.body()) else { return };
-                // Only messages signed by our own script; the page can post too.
-                if msg.get("n").and_then(Value::as_str) == Some(nonce.as_str()) {
-                    let _ = tx.send(Msg::Ipc { session: s.clone(), tab: t.clone(), msg });
-                }
-            }
-        })
         .with_document_title_changed_handler({
             let (tx, s) = (tx.clone(), session.clone());
             move |_| {
@@ -193,6 +192,8 @@ pub fn create(window: &dioxus::desktop::tao::window::Window, spec: TabSpec) -> R
     let controller = view.controller();
     let env = view.environment();
     let loading = Rc::new(Cell::new(true));
+    let debug = Rc::new(RefCell::new(DebugCapture::new()));
+    let mut receivers = Vec::new();
     let find = core.cast::<ICoreWebView2_28>().ok().and_then(|w| unsafe { w.Find() }.ok());
 
     unsafe {
@@ -200,11 +201,36 @@ pub fn create(window: &dioxus::desktop::tao::window::Window, spec: TabSpec) -> R
         let dirty = |tx: &UnboundedSender<Msg>, s: &str| {
             let _ = tx.send(Msg::Dirty(s.to_string()));
         };
+        // Page messages straight from WebView2: wry's IPC handler panics on file:// pages, whose
+        // source URL is not a valid http::Uri.
         {
-            let (tx, s, t, loading) = (tx.clone(), session.clone(), tab_id.clone(), loading.clone());
+            let (tx, s, t) = (tx.clone(), session.clone(), tab_id.clone());
+            core.add_WebMessageReceived(
+                &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let mut p = PWSTR::null();
+                    if args.TryGetWebMessageAsString(&mut p).is_err() {
+                        return Ok(());
+                    }
+                    let Ok(msg) = serde_json::from_str::<Value>(&take_pwstr(p)) else { return Ok(()) };
+                    // Only messages signed by our own script; the page can post too.
+                    if msg.get("n").and_then(Value::as_str) == Some(nonce.as_str()) {
+                        let _ = tx.send(Msg::Ipc { session: s.clone(), tab: t.clone(), msg });
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+        }
+        {
+            let (tx, s, t, loading, debug) = (tx.clone(), session.clone(), tab_id.clone(), loading.clone(), debug.clone());
             core.add_NavigationStarting(
                 &NavigationStartingEventHandler::create(Box::new(move |_, _| {
                     loading.set(true);
+                    // Like the DevTools console: each page starts a new log.
+                    if let Ok(mut d) = debug.try_borrow_mut() {
+                        d.clear();
+                    }
                     let _ = tx.send(Msg::Navigated { session: s.clone(), tab: t.clone() });
                     dirty(&tx, &s);
                     Ok(())
@@ -280,6 +306,56 @@ pub fn create(window: &dioxus::desktop::tao::window::Window, spec: TabSpec) -> R
             find.add_MatchCountChanged(&FindMatchCountChangedEventHandler::create(Box::new(move |f, _| report(f))), &mut token)?;
             find.add_ActiveMatchIndexChanged(&FindActiveMatchIndexChangedEventHandler::create(Box::new(move |f, _| r2(f))), &mut token)?;
         }
+        // Console and network events for the debug log; the PDF viewer's selection binding.
+        for name in debug_log::EVENTS.iter().copied().chain(["Runtime.bindingCalled"]) {
+            let receiver = core.GetDevToolsProtocolEventReceiver(&HSTRING::from(name))?;
+            let (debug, tx, s, t) = (debug.clone(), tx.clone(), session.clone(), tab_id.clone());
+            receiver.add_DevToolsProtocolEventReceived(
+                &DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let mut p = PWSTR::null();
+                    args.ParameterObjectAsJson(&mut p)?;
+                    let params: Value = serde_json::from_str(&take_pwstr(p)).unwrap_or_default();
+                    let from = args
+                        .cast::<ICoreWebView2DevToolsProtocolEventReceivedEventArgs2>()
+                        .ok()
+                        .map(|a| {
+                            let mut sid = PWSTR::null();
+                            let _ = a.SessionId(&mut sid);
+                            take_pwstr(sid)
+                        })
+                        .unwrap_or_default();
+                    if name == "Runtime.bindingCalled" {
+                        if params.get("name").and_then(Value::as_str) == Some(PDF_BINDING) {
+                            let payload = params.get("payload").and_then(Value::as_str).unwrap_or_default().to_string();
+                            let _ = tx.send(Msg::PdfSelection { session: s.clone(), tab: t.clone(), from, payload });
+                        }
+                        return Ok(());
+                    }
+                    // Only the page itself; attached frames (the PDF viewer) have a session of their own.
+                    if from.is_empty() {
+                        if let Ok(mut d) = debug.try_borrow_mut() {
+                            d.on_event(name, &params, &chrono::Local::now().format("%H:%M:%S").to_string());
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            receivers.push(receiver);
+        }
+        for (method, params) in [
+            ("Runtime.enable", serde_json::json!({})),
+            ("Log.enable", serde_json::json!({})),
+            // Small buffers: response bodies are never read.
+            ("Network.enable", serde_json::json!({ "maxTotalBufferSize": 1_000_000, "maxResourceBufferSize": 100_000 })),
+        ] {
+            call_cdp(&core, None, method, &params, move |r| {
+                if let Err(e) = r {
+                    tracing::warn!("{method}: {e}");
+                }
+            });
+        }
         if let Ok(core4) = core.cast::<ICoreWebView2_4>() {
             let (tx, s) = (tx.clone(), session.clone());
             core4.add_DownloadStarting(
@@ -294,7 +370,28 @@ pub fn create(window: &dioxus::desktop::tao::window::Window, spec: TabSpec) -> R
         }
     }
 
-    Ok(Tab { id: spec.tab.to_string(), view, core, controller, env, find, loading })
+    Ok(Tab { id: spec.tab.to_string(), view, core, controller, env, find, loading, debug, pdf: RefCell::default(), _receivers: receivers })
+}
+
+/// Calls a DevTools protocol method on the page, or on an attached target's session.
+fn call_cdp(core: &ICoreWebView2, session: Option<&str>, method: &str, params: &Value, done: impl FnOnce(Result<Value>) + 'static) {
+    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |res, json: String| {
+        done(match res {
+            Ok(()) => serde_json::from_str(&json).map_err(Into::into),
+            Err(e) => Err(anyhow!("{}", if json.is_empty() { e.message() } else { json })),
+        });
+        Ok(())
+    }));
+    let (m, p) = (HSTRING::from(method), HSTRING::from(params.to_string()));
+    let r = unsafe {
+        match session {
+            None => core.CallDevToolsProtocolMethod(&m, &p, &handler),
+            Some(sid) => core.cast::<ICoreWebView2_11>().and_then(|c| c.CallDevToolsProtocolMethodForSession(&HSTRING::from(sid), &m, &p, &handler)),
+        }
+    };
+    if let Err(e) = r {
+        tracing::warn!("CallDevToolsProtocolMethod {method}: {e}");
+    }
 }
 
 /// The panel's own keys: the page has keyboard focus, so the app window never sees them.

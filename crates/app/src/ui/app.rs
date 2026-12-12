@@ -111,6 +111,11 @@ fn handle_agent(ev: AgentEvent) {
             STORE.write().add_elicitation(req);
         }
         AgentEvent::ElicitationResolved { session_id, request_id } => STORE.write().resolve_elicitation(&session_id, &request_id),
+        AgentEvent::Login(req) => {
+            notify(&req.session_id, format!("{} · {}", title_of(&req.session_id), tv("želi se prijaviti ({account})", &[("account", &req.account.name)])));
+            STORE.write().add_login(req);
+        }
+        AgentEvent::LoginResolved { session_id, request_id } => STORE.write().resolve_login(&session_id, &request_id),
         AgentEvent::Error { session_id, error } => STORE.write().add_info(&session_id, error, InfoLevel::Error),
         AgentEvent::BrowserActivity { session_id } => STORE.write().set_browser_open(&session_id, true),
     }
@@ -414,6 +419,20 @@ async fn dev_hooks() {
             spawn(async move {
                 tokio::time::sleep(Duration::from_millis(delay)).await;
                 js(script);
+            });
+        }
+    }
+    // MYMUX_DEV_CDP sends DevTools protocol calls ("Method {json}", split on `;;`) to the dev session's
+    // browser tab at the MYMUX_DEV_CDP_DELAY times: real input for browser panel tests.
+    if let (Some(calls), Some(dev)) = (env("MYMUX_DEV_CDP"), dev_session.clone()) {
+        let delays: Vec<u64> = env("MYMUX_DEV_CDP_DELAY").unwrap_or_else(|| "5000".into()).split(',').filter_map(|d| d.trim().parse().ok()).collect();
+        for (call, delay) in calls.split(";;").map(str::to_string).zip(delays) {
+            let dev = dev.clone();
+            spawn(async move {
+                tokio::time::sleep(Duration::from_millis(delay)).await;
+                let (method, params) = call.trim().split_once(' ').unwrap_or((call.trim(), "{}"));
+                let r = panel().cdp(&dev, method, serde_json::from_str(params).unwrap_or_default()).await;
+                println!("[mymux] cdp {method} -> {r:?}");
             });
         }
     }

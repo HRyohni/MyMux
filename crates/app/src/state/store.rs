@@ -41,6 +41,8 @@ pub struct SessionState {
     pub pending: Vec<PermissionRequest>,
     /// MCP servers waiting for the user's input.
     pub elicitations: Vec<ElicitationRequest>,
+    /// `browser_login` waiting for the user to allow a sign-in with a saved account.
+    pub logins: Vec<LoginRequest>,
     pub browser: Option<BrowserState>,
     pub browser_open: bool,
     pub downloads: Vec<DownloadInfo>,
@@ -58,6 +60,7 @@ impl PartialEq for SessionState {
             && self.meta == o.meta
             && self.pending == o.pending
             && self.elicitations == o.elicitations
+            && self.logins == o.logins
             && self.browser == o.browser
             && self.browser_open == o.browser_open
             && self.downloads == o.downloads
@@ -76,6 +79,7 @@ impl SessionState {
             items: Rc::default(),
             pending: vec![],
             elicitations: vec![],
+            logins: vec![],
             browser: None,
             browser_open,
             downloads: vec![],
@@ -86,9 +90,9 @@ impl SessionState {
             browser_find_open: false,
         }
     }
-    /// Something waits for the user: a permission, a question or an MCP form.
+    /// Something waits for the user: a permission, a question, an MCP form or a sign-in.
     pub fn waiting(&self) -> bool {
-        !self.pending.is_empty() || !self.elicitations.is_empty()
+        !self.pending.is_empty() || !self.elicitations.is_empty() || !self.logins.is_empty()
     }
 }
 
@@ -344,6 +348,16 @@ impl Store {
     pub fn resolve_elicitation(&mut self, session_id: &str, request_id: &str) {
         if let Some(cur) = self.session_mut(session_id) {
             cur.elicitations.retain(|e| e.request_id != request_id);
+        }
+    }
+    pub fn add_login(&mut self, req: LoginRequest) {
+        if let Some(cur) = self.session_mut(&req.session_id.clone()) {
+            cur.logins.push(req);
+        }
+    }
+    pub fn resolve_login(&mut self, session_id: &str, request_id: &str) {
+        if let Some(cur) = self.session_mut(session_id) {
+            cur.logins.retain(|l| l.request_id != request_id);
         }
     }
 

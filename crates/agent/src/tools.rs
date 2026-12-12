@@ -3,6 +3,9 @@
 
 use crate::mcp::{image_jpeg, object, text, ToolDef, ToolResult};
 use anyhow::{anyhow, bail};
+use async_trait::async_trait;
+use mymux_core::debug_log::format_debug_log;
+use mymux_core::types::{LoginAccount, LoginAnswer};
 use mymux_core::{t, tv, BrowserHost};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -243,11 +246,22 @@ pub fn parse_key(spec: &str) -> KeySpec {
     KeySpec { key, code, vk, text, modifiers }
 }
 
+/// Asks the user whether Claude may sign in with a saved account (the login card in the chat).
+#[async_trait]
+pub trait LoginApprover: Send + Sync {
+    /// `url` is the page with the login form.
+    async fn ask(&self, account: &LoginAccount, url: &str) -> LoginAnswer;
+}
+
+/// How many entries of each kind `browser_console` returns.
+const CONSOLE_LIMIT: usize = 100;
+
 /// The browser tools of one session, plus browser_login.
 pub struct BrowserTools {
     session_id: String,
     host: Arc<dyn BrowserHost>,
     on_activity: Arc<dyn Fn() + Send + Sync>,
+    approver: Arc<dyn LoginApprover>,
     /// A login is typing into the page; the other tools wait so they cannot read the form.
     login_running: AtomicBool,
     /// Accounts the user allowed for the whole conversation.
@@ -255,8 +269,8 @@ pub struct BrowserTools {
 }
 
 impl BrowserTools {
-    pub fn new(session_id: &str, host: Arc<dyn BrowserHost>, on_activity: Arc<dyn Fn() + Send + Sync>) -> Self {
-        Self { session_id: session_id.into(), host, on_activity, login_running: AtomicBool::new(false), approved: Mutex::default() }
+    pub fn new(session_id: &str, host: Arc<dyn BrowserHost>, on_activity: Arc<dyn Fn() + Send + Sync>, approver: Arc<dyn LoginApprover>) -> Self {
+        Self { session_id: session_id.into(), host, on_activity, approver, login_running: AtomicBool::new(false), approved: Mutex::default() }
     }
 
     pub fn defs() -> Vec<ToolDef> {
@@ -274,6 +288,11 @@ impl BrowserTools {
             ToolDef { name: "browser_scroll", description: t("Skrolaj stranicu gore ili dolje za zadani broj piksela (zadano 600)."), input_schema: object(&[("direction", json!({ "type": "string", "enum": ["up", "down"] }), true), ("pixels", json!({ "type": "integer", "exclusiveMinimum": 0 }), false)]) },
             ToolDef { name: "browser_screenshot", description: t("Snimi sliku browser panela i vrati je kao sliku (koristi kad raspored ili vizualni sadržaj nije jasan iz snapshota)."), input_schema: object(&[]) },
             ToolDef { name: "browser_eval", description: t("Izvrši JavaScript izraz u stranici i vrati rezultat (JSON)."), input_schema: object(&[("script", s(), true)]) },
+            ToolDef {
+                name: "browser_console",
+                description: t("Nedavne poruke konzole aktivnog taba (log, upozorenja i greške s datotekom i linijom) i neuspjeli mrežni zahtjevi (status 400 i više ili prekinuti: metoda, URL, status). Koristi za otklanjanje grešaka na stranici. Zapis počinje iznova sa svakom novom stranicom."),
+                input_schema: object(&[("clear", json!({ "type": "boolean", "description": t("Isprazni zapis nakon čitanja, da sljedeći poziv pokaže samo novo") }), false)]),
+            },
             ToolDef { name: "browser_back", description: t("Vrati se na prethodnu stranicu."), input_schema: object(&[]) },
             ToolDef {
                 name: "browser_tabs",
@@ -383,6 +402,12 @@ impl BrowserTools {
                     Some(v) => serde_json::to_string_pretty(v).unwrap_or_default(),
                 };
                 Ok(text(clip(&s, MAX_TEXT)))
+            }
+            .await,
+            "browser_console" => async {
+                let clear = a.get("clear").and_then(Value::as_bool).unwrap_or(false);
+                let log = h.debug_log(sid, clear).await?;
+                Ok(text(format_debug_log(&log, CONSOLE_LIMIT)))
             }
             .await,
             "browser_back" => async {
@@ -761,14 +786,21 @@ impl BrowserTools {
         r.unwrap_or_else(|_| t("Prijava nije dovršena zbog greške na stranici."))
     }
 
-    async fn approve(&self, account: &mymux_core::types::LoginAccount, url: &str) -> bool {
+    async fn approve(&self, account: &LoginAccount, url: &str) -> bool {
         if self.approved.lock().unwrap().contains(&account.name) {
             return true;
         }
         if cfg!(debug_assertions) && std::env::var("MYMUX_AUTOANSWER").as_deref() == Ok("allow") {
             return true;
         }
-        self.host.confirm_login(&self.session_id, account, url).await
+        match self.approver.ask(account, url).await {
+            LoginAnswer::Once => true,
+            LoginAnswer::Session => {
+                self.approve_for_session(&account.name);
+                true
+            }
+            LoginAnswer::Deny => false,
+        }
     }
 
     /// Allows `name` for the rest of the conversation without asking again.
@@ -776,7 +808,7 @@ impl BrowserTools {
         self.approved.lock().unwrap().insert(name.to_string());
     }
 
-    async fn login_steps(&self, account: &mymux_core::types::LoginAccount, origin: &str) -> anyhow::Result<String> {
+    async fn login_steps(&self, account: &LoginAccount, origin: &str) -> anyhow::Result<String> {
         let mut password = self.find_field(PASSWORD, "p", origin).await;
         let user = self.find_field(USERNAME, "u", origin).await;
         if !password && !user {
@@ -868,7 +900,7 @@ mod tests {
             names,
             [
                 "browser_navigate", "browser_open_file", "browser_snapshot", "browser_get_text", "browser_click", "browser_type", "browser_select", "browser_press",
-                "browser_scroll", "browser_screenshot", "browser_eval", "browser_back", "browser_tabs", "browser_wait", "browser_login",
+                "browser_scroll", "browser_screenshot", "browser_eval", "browser_console", "browser_back", "browser_tabs", "browser_wait", "browser_login",
             ]
         );
         let scroll = BrowserTools::defs().into_iter().find(|d| d.name == "browser_scroll").unwrap();

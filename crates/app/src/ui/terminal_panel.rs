@@ -161,7 +161,10 @@ pub fn new_terminal(session_id: &str, cwd: &str) {
                         }
                     }
                     "title" => {
-                        let title: String = m["title"].as_str().unwrap_or("").chars().take(40).collect();
+                        // Shells name the window after their own .exe; the program name says the same, shorter.
+                        let raw = m["title"].as_str().unwrap_or("").trim();
+                        let raw = if raw.to_lowercase().ends_with(".exe") { shell_title(&format!("\"{raw}\"")) } else { raw.to_string() };
+                        let title: String = raw.chars().take(40).collect();
                         if !title.trim().is_empty() {
                             update(&sid, |s| {
                                 if let Some(tab) = s.tabs.iter_mut().find(|t| t.id == id) {
@@ -276,6 +279,15 @@ pub fn toggle_terminal(session_id: &str, cwd: &str) {
 /// Whether the terminal panel under the chat is shown.
 pub fn bottom_visible(session_id: &str) -> bool {
     TERMS.read().get(session_id).is_some_and(|s| s.dock == Dock::Bottom && s.bottom_open && !s.tabs.is_empty())
+}
+
+/// Shows the conversation's terminals as the side panel's tab, opening one if there is none.
+pub fn show_in_side(session_id: &str, cwd: &str) {
+    update(session_id, |s| s.dock = Dock::Side);
+    if TERMS.peek().get(session_id).is_some_and(|s| s.tabs.is_empty()) {
+        new_terminal(session_id, cwd);
+    }
+    super::side_panel::show_side(session_id, super::side_panel::SideTab::Terminal);
 }
 
 /// Moves a conversation's terminals between the bottom of the chat and the side panel.

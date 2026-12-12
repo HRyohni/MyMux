@@ -92,7 +92,7 @@ fn Lane(drop_key: String, lane: LaneView, titles: Vec<String>, busy: bool, on_mo
     });
     let n = lane.cards.len();
     rsx! {
-        div { class: "w-60 shrink-0 flex flex-col min-h-0 rounded-lg bg-bg-elev border border-border", "data-drop": "kcard:{drop_key}",
+        div { class: "w-56 shrink-0 flex flex-col min-h-0 rounded-lg bg-bg-elev border border-border", "data-drop": "kcard:{drop_key}",
             div { class: "h-8 shrink-0 flex items-center gap-2 px-2.5 text-[12px] font-medium border-b border-border",
                 span { class: "truncate flex-1", "{lane.title}" }
                 span { class: "text-[11px] text-fg-faint tabular-nums", "{n}" }

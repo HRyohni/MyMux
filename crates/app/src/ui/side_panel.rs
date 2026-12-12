@@ -6,7 +6,7 @@ use super::browser_panel::BrowserPanel;
 use super::common::Icon;
 use super::icons;
 use super::kanban_panel::KanbanPanel;
-use super::terminal_panel::{new_terminal, TerminalPanel, TERMS};
+use super::terminal_panel::{show_in_side, TerminalPanel, TERMS};
 use crate::runtime::STORE;
 use dioxus::prelude::*;
 use mymux_core::t;
@@ -77,16 +77,7 @@ pub fn SidePanel(session_id: String, cwd: String) -> Element {
                 button {
                     class: tab_btn(tab == SideTab::Terminal),
                     title: t("Terminal u mapi razgovora"),
-                    onclick: move |_| {
-                        if term_here {
-                            show_side(&s2, SideTab::Terminal);
-                        } else {
-                            // A new terminal, docked here.
-                            super::terminal_panel::TERMS.write().entry(s2.clone()).or_default().dock = super::terminal_panel::Dock::Side;
-                            new_terminal(&s2, &cwd1);
-                            show_side(&s2, SideTab::Terminal);
-                        }
-                    },
+                    onclick: move |_| show_in_side(&s2, &cwd1),
                     Icon { svg: icons::TERMINAL, size: 13 }
                     {t("Terminal")}
                 }

@@ -1,0 +1,38 @@
+//! What the agent reports to the UI (the `agent:*` IPC events of the Electron app).
+
+use crate::types::*;
+
+#[derive(Debug, Clone)]
+pub enum AgentEvent {
+    /// A CLI message for the conversation, or a prompt the app just sent.
+    Message { session_id: String, msg: SdkMessage },
+    Meta(SessionMeta),
+    Permission(PermissionRequest),
+    /// A request was answered or cancelled outside the card (turn interrupted, dev auto-answer).
+    PermissionResolved { session_id: String, request_id: String },
+    Elicitation(ElicitationRequest),
+    ElicitationResolved { session_id: String, request_id: String },
+    Error { session_id: String, error: String },
+    /// A browser tool is working on the session's panel; the UI opens the panel.
+    BrowserActivity { session_id: String },
+}
+
+/// The agent and the UI live on different runtimes, so events go through a callback;
+/// the UI side decides how to wake itself up.
+#[derive(Clone)]
+pub struct EventSender(std::sync::Arc<dyn Fn(AgentEvent) + Send + Sync>);
+
+impl EventSender {
+    pub fn new(f: impl Fn(AgentEvent) + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(f))
+    }
+    pub fn send(&self, ev: AgentEvent) {
+        (self.0)(ev)
+    }
+}
+
+impl std::fmt::Debug for EventSender {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EventSender")
+    }
+}

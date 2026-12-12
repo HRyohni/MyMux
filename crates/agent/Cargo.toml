@@ -1,0 +1,17 @@
+[package]
+name = "mymux-agent"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mymux-core.workspace = true
+mymux-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tokio.workspace = true
+async-trait.workspace = true
+uuid.workspace = true
+regex.workspace = true
+base64.workspace = true
+tracing.workspace = true

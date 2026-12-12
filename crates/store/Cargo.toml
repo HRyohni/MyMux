@@ -1,0 +1,15 @@
+[package]
+name = "mymux-store"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mymux-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+regex.workspace = true
+dirs.workspace = true
+base64.workspace = true

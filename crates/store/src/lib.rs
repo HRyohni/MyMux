@@ -1,0 +1,9 @@
+//! Everything on disk: transcripts in ~/.claude/projects, settings files, project files, git, saved logins, documents.
+
+pub mod credentials;
+pub mod documents;
+pub mod export;
+pub mod files;
+pub mod git;
+pub mod settings;
+pub mod transcripts;

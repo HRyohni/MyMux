@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/store", "crates/agent", "crates/app"]
+
+[workspace.package]
+version = "0.4.0"
+edition = "2021"
+license = "ISC"
+authors = ["Mateo"]
+
+[workspace.dependencies]
+mymux-core = { path = "crates/core" }
+mymux-store = { path = "crates/store" }
+mymux-agent = { path = "crates/agent" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+async-trait = "0.1"
+uuid = { version = "1", features = ["v4"] }
+regex = "1"
+dirs = "6"
+base64 = "0.22"
+tracing = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

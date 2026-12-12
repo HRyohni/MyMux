@@ -133,6 +133,13 @@ async fn load_subagents(session_id: &str, sdk_session_id: &str, cwd: &str) {
 /// Opens the conversations of a saved workspace and lays them out as they were.
 async fn apply_workspace(saved: SavedWorkspace) {
     let mut id_of = HashMap::new();
+    // Team trees go back first, so their conversations rejoin them as they reopen.
+    let teams: std::collections::BTreeSet<String> = saved.sessions.iter().filter_map(|s| s.team.as_ref().map(|r| r.team.clone())).collect();
+    for id in teams {
+        if let Some(team) = load_team(&id) {
+            agent().restore_team(team);
+        }
+    }
     let opened = futures_util::future::join_all(saved.sessions.iter().map(|s| {
         let opts = CreateSessionOptions {
             cwd: s.cwd.clone(),
@@ -141,7 +148,8 @@ async fn apply_workspace(saved: SavedWorkspace) {
             model: s.model.clone(),
             effort: s.effort,
             lazy: true,
-            title: s.sdk_session_id.as_ref().map(|_| s.title.clone()),
+            title: s.sdk_session_id.as_ref().map(|_| s.title.clone()).or_else(|| s.team.as_ref().map(|_| s.title.clone())),
+            team: s.team.clone(),
             ..Default::default()
         };
         let key = s.key.clone();
@@ -163,6 +171,85 @@ async fn apply_workspace(saved: SavedWorkspace) {
     }
     let r = restore_groups(&saved, &id_of);
     STORE.write().hydrate(r.groups, r.active_group, r.order, r.homes);
+}
+
+fn team_key(id: &str) -> String {
+    format!("mymux.team.{id}")
+}
+
+/// A team's tree as last saved (keyed by the team id, which is stable across restarts).
+pub fn load_team(id: &str) -> Option<mymux_core::team::Team> {
+    storage::get_json(&team_key(id))
+}
+
+pub fn save_team(team: &mymux_core::team::Team) {
+    storage::set_json(&team_key(&team.id), team);
+}
+
+/// "Novi voditelj": a lead conversation (started by its first prompt) in a new group named after it,
+/// with the team diagram open beside it.
+pub async fn open_lead() -> Result<SessionMeta> {
+    let cwd = {
+        let st = STORE.read();
+        st.focused_session().and_then(|s| st.sessions.get(&s).map(|s| s.meta.cwd.clone()))
+    }
+    .or_else(|| storage::get("mymux.cwd").filter(|c| !c.is_empty()))
+    .or_else(|| dirs::home_dir().map(|h| h.to_string_lossy().into_owned()))
+    .unwrap_or_default();
+    let n = STORE.read().groups.iter().filter(|g| g.name.starts_with(&t("Voditelj"))).count();
+    let name = if n == 0 { t("Voditelj") } else { format!("{} {}", t("Voditelj"), n + 1) };
+    {
+        let mut st = STORE.write();
+        st.add_group();
+        let gid = st.active_group.clone();
+        st.rename_group(&gid, &name);
+    }
+    let team = uuid::Uuid::new_v4().to_string();
+    let opts = CreateSessionOptions { lazy: true, title: Some(name), team: Some(mymux_core::team::TeamRole::lead(&team)), ..session_defaults(&cwd) };
+    let meta = open_session(Place::Focused, opts, true).await?;
+    crate::ui::side_panel::show_side(&meta.id, crate::ui::side_panel::SideTab::Team);
+    Ok(meta)
+}
+
+/// Shows a worker's conversation next to its lead: in another pane of the group, else in a new
+/// split under the lead. A stopped worker is reopened from its transcript.
+pub async fn show_worker(team_id: &str, worker: &str) -> Result<()> {
+    let Some(team) = STORE.read().teams.get(team_id).cloned() else { return Ok(()) };
+    let Some(w) = team.worker(worker).cloned() else { return Ok(()) };
+    let open = STORE.read().sessions.contains_key(&w.session_id);
+    let on_screen = STORE.read().groups.iter().any(|g| crate::state::layout::pane_of_session(&g.layout, &w.session_id).is_some());
+    if open && on_screen {
+        STORE.write().show_session(&w.session_id);
+        return Ok(());
+    }
+    STORE.write().show_session(&team.lead_session);
+    let pane = {
+        let st = STORE.read();
+        let g = st.active();
+        crate::state::layout::leaves(&g.layout).into_iter().find(|l| l.session_id.as_deref() != Some(team.lead_session.as_str())).map(|l| l.id)
+    };
+    let pane = match pane {
+        Some(p) => p,
+        None => {
+            let lead_pane = STORE.read().focused_pane();
+            STORE.write().split_pane(&lead_pane, Dir::Vertical)
+        }
+    };
+    if open {
+        STORE.write().set_pane_session(&pane, Some(&w.session_id));
+        return Ok(());
+    }
+    let opts = CreateSessionOptions {
+        cwd: w.cwd.clone(),
+        resume: w.sdk_session_id.clone(),
+        permission_mode: Some(w.permission_mode.clone()),
+        model: w.model.clone(),
+        lazy: true,
+        title: Some(w.name.clone()),
+        team: Some(mymux_core::team::TeamRole { team: team_id.into(), worker: Some(worker.into()) }),
+        ..Default::default()
+    };
+    open_session(Place::Pane(pane), opts, false).await.map(drop)
 }
 
 const LAYOUTS_KEY: &str = "mymux.layouts";

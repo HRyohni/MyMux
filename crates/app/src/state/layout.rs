@@ -202,6 +202,9 @@ pub struct SavedSession {
     /// Id of the group the conversation belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// Lead or worker of a team.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<mymux_core::team::TeamRole>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -226,6 +229,7 @@ pub struct SessionSource<'a> {
     pub model: Option<&'a str>,
     pub effort: Option<EffortLevel>,
     pub browser_open: bool,
+    pub team: Option<&'a mymux_core::team::TeamRole>,
 }
 
 pub fn serialize_workspace<'a>(
@@ -247,6 +251,7 @@ pub fn serialize_workspace<'a>(
             effort: s.effort,
             browser_open: s.browser_open,
             group: Some(home_of(groups, active_group, homes, s.id)),
+            team: s.team.cloned(),
         })
         .collect();
     SavedWorkspace {
@@ -368,6 +373,7 @@ mod tests {
                 model: None,
                 effort: None,
                 browser_open: s.browser,
+                team: None,
             })
             .collect()
     }

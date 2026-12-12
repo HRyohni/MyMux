@@ -20,6 +20,8 @@ pub enum InboxKind {
     Elicitation(ElicitationRequest),
     /// browser_login waiting to sign in with a saved account.
     Login(LoginRequest),
+    /// A team worker waits for the human to pick one of its options (keys 1–4).
+    Decision { team: String, worker: String, decision: mymux_core::team::Decision },
     /// A turn finished while the conversation was out of view.
     Finished { is_error: bool },
 }
@@ -41,6 +43,7 @@ impl InboxItem {
             InboxKind::Permission(r) | InboxKind::Question(r) | InboxKind::Plan(r) => format!("p:{}", r.request_id),
             InboxKind::Elicitation(e) => format!("e:{}", e.request_id),
             InboxKind::Login(l) => format!("l:{}", l.request_id),
+            InboxKind::Decision { decision, .. } => format!("d:{}", decision.id),
             InboxKind::Finished { .. } => format!("f:{}", self.session_id),
         }
     }
@@ -74,6 +77,9 @@ pub fn collect(st: &Store) -> Vec<InboxItem> {
         for l in &s.logins {
             blocking.push(base(InboxKind::Login(l.clone())));
         }
+        if let Some((team, worker, d)) = decision_of(st, &s.meta.id) {
+            blocking.push(base(InboxKind::Decision { team, worker, decision: d }));
+        }
         if let Some(is_error) = s.unread.filter(|_| !s.waiting()) {
             finished.push(base(InboxKind::Finished { is_error }));
         }
@@ -82,9 +88,21 @@ pub fn collect(st: &Store) -> Vec<InboxItem> {
     blocking
 }
 
+/// The decision a worker conversation waits for: (team, worker, decision).
+pub fn decision_of(st: &Store, session_id: &str) -> Option<(String, String, mymux_core::team::Decision)> {
+    let role = st.sessions.get(session_id)?.meta.team.as_ref()?;
+    let wid = role.worker.as_ref()?;
+    let w = st.teams.get(&role.team)?.worker(wid)?;
+    let d = w.status.decision.clone().filter(|_| w.status.state == mymux_core::team::WorkState::NeedsDecision)?;
+    Some((role.team.clone(), wid.clone(), d))
+}
+
 /// How many items wait, for the badge.
 pub fn count(st: &Store) -> usize {
-    st.sessions.values().map(|s| s.pending.len() + s.elicitations.len() + s.logins.len() + usize::from(s.unread.is_some() && !s.waiting())).sum()
+    st.sessions
+        .values()
+        .map(|s| s.pending.len() + s.elicitations.len() + s.logins.len() + usize::from(decision_of(st, &s.meta.id).is_some()) + usize::from(s.unread.is_some() && !s.waiting()))
+        .sum()
 }
 
 fn clip(s: &str, n: usize) -> String {
@@ -135,6 +153,7 @@ pub fn summary(item: &InboxItem) -> String {
         InboxKind::Plan(r) => clip(r.input["plan"].as_str().unwrap_or("").lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim_start_matches('#').trim(), 140),
         InboxKind::Elicitation(e) => clip(&format!("{}: {}", e.server_name, e.message), 140),
         InboxKind::Login(l) => clip(&format!("{} · {}", l.account.username, l.account.origin), 140),
+        InboxKind::Decision { decision, .. } => clip(&decision.question, 140),
         InboxKind::Finished { .. } => String::new(),
     }
 }
@@ -147,6 +166,7 @@ pub fn kind_label(item: &InboxItem) -> String {
         InboxKind::Plan(_) => t("plan čeka pregled"),
         InboxKind::Elicitation(e) => tv("MCP server {name} traži unos", &[("name", &e.server_name)]),
         InboxKind::Login(l) => tv("želi se prijaviti ({account})", &[("account", &l.account.name)]),
+        InboxKind::Decision { .. } => t("treba tvoju odluku"),
         InboxKind::Finished { is_error: false } => t("gotovo, nepročitano"),
         InboxKind::Finished { is_error: true } => t("završio s greškom"),
     }
@@ -199,8 +219,18 @@ pub enum InboxAnswer {
     Permission { session_id: String, request_id: String, answer: PermissionAnswer },
     Elicitation { session_id: String, request_id: String, answer: ElicitationAnswer },
     Login { session_id: String, request_id: String, answer: LoginAnswer },
+    /// A worker's decision: the option at `choice`.
+    Decision { team: String, worker: String, choice: usize },
     /// Dismisses a finished turn.
     Read(String),
+}
+
+/// Number key `n` (1-based) on a decision picks its option.
+pub fn pick(item: &InboxItem, n: usize) -> Option<InboxAnswer> {
+    match &item.kind {
+        InboxKind::Decision { team, worker, decision } if n >= 1 && n <= decision.options.len() => Some(InboxAnswer::Decision { team: team.clone(), worker: worker.clone(), choice: n - 1 }),
+        _ => None,
+    }
 }
 
 /// What a key does to an item, if anything. Questions and forms need the conversation; Enter opens it.
@@ -307,6 +337,23 @@ mod tests {
         assert_eq!(answer(&items[2], InboxKey::Allow), None, "a question needs its choices");
         assert_eq!(summary(&items[2]), "Koja boja?");
         assert_eq!(summary(&items[0]), "Write: src/a.txt");
+    }
+
+    #[test]
+    fn worker_decisions_wait_and_number_keys_pick_an_option() {
+        use mymux_core::team::{parse_report, Team, TeamRole};
+        let mut s = store();
+        let mut tm = Team::new("T", "Vođa", "A");
+        tm.add_worker("Store", "x", "B", "C:/p", None, "default", vec![], 1);
+        tm.apply_report("w1", parse_report(&json!({ "state": "needs_decision", "step": "s", "decision": { "question": "SQL ili JSON?", "options": ["SQL", "JSON"] } }), "d1").unwrap(), 2);
+        s.teams.insert("T".into(), tm);
+        s.sessions.get_mut("B").unwrap().meta.team = Some(TeamRole { team: "T".into(), worker: Some("w1".into()) });
+        let items = collect(&s);
+        assert_eq!((items.len(), count(&s), items[0].key()), (1, 1, "d:d1".to_string()));
+        assert_eq!(summary(&items[0]), "SQL ili JSON?");
+        assert_eq!(pick(&items[0], 2), Some(InboxAnswer::Decision { team: "T".into(), worker: "w1".into(), choice: 1 }));
+        assert_eq!(pick(&items[0], 3), None);
+        assert_eq!(answer(&items[0], InboxKey::Allow), None, "Y/N do not apply");
     }
 
     #[test]

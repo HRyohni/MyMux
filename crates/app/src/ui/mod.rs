@@ -32,6 +32,7 @@ pub mod side_panel;
 pub mod sidebar;
 pub mod split;
 pub mod system_settings;
+pub mod team_panel;
 pub mod terminal_panel;
 pub mod timeline;
 pub mod tool_card;

@@ -142,3 +142,11 @@ body {
 .mymux-resizing-col, .mymux-resizing-col * { cursor: col-resize !important; user-select: none !important; }
 .mymux-resizing-row, .mymux-resizing-row * { cursor: row-resize !important; user-select: none !important; }
 [data-resizing] > .sep { background: var(--color-accent); }
+
+/* team diagram ("Tim"): edges, dependency dashes, a message travelling along an edge */
+.team-edge { stroke: var(--color-border-strong); stroke-width: 1.5; }
+.team-dep { stroke-dasharray: 5 4; }
+.team-flash { stroke: var(--color-accent); stroke-width: 2.5; stroke-dasharray: 8 6; animation: team-flow .6s linear infinite; }
+.team-flash-back { animation-direction: reverse; }
+@keyframes team-flow { to { stroke-dashoffset: -28; } }
+.team-edge-label { fill: var(--color-fg-faint); font-size: 10px; }

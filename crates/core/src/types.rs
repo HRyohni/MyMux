@@ -138,6 +138,9 @@ pub struct SessionMeta {
     pub queued: Vec<QueuedMessage>,
     /// Unix milliseconds.
     pub created_at: i64,
+    /// Lead or worker of a team ("Voditelj").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<crate::team::TeamRole>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -165,6 +168,9 @@ pub struct CreateSessionOptions {
     /// Fast mode to apply when the CLI starts; None leaves Claude Code's own setting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fast_mode: Option<bool>,
+    /// Lead or worker of a team; a lead role with an unknown team starts a new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<crate::team::TeamRole>,
 }
 
 /// An MCP server asking the user for input (a form) or to finish a step in the browser (a URL).

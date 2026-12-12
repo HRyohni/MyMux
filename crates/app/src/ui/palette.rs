@@ -66,6 +66,7 @@ fn run_command(c: Cmd) {
         }
         Cmd::Guide => STORE.write().guide_open = true,
         Cmd::Group(id) => STORE.write().switch_group(&id),
+        Cmd::NewLead => super::team_panel::new_lead(),
     }
 }
 

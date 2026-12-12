@@ -132,6 +132,8 @@ pub struct Store {
     pub broadcast: Option<String>,
     /// Models the CLI offers, learned from the first live session.
     pub models: Vec<ModelOption>,
+    /// "Voditelj" trees by team id, as the agent last reported them.
+    pub teams: BTreeMap<String, mymux_core::team::Team>,
 }
 
 fn base36_now(prefix: char) -> String {
@@ -158,6 +160,7 @@ impl Default for Store {
             palette_open: false,
             broadcast: None,
             models: vec![],
+            teams: BTreeMap::new(),
         }
     }
 }
@@ -281,6 +284,20 @@ impl Store {
         self.homes.insert(id.clone(), g.id.clone());
         g.layout = map_sessions(&g.layout, |l| if l.id == target { Some(id.clone()) } else { l.session_id.clone() });
         g.focused_pane = target;
+    }
+
+    /// A worker the lead started: listed in the lead's group, not put in a pane.
+    pub fn add_worker(&mut self, meta: SessionMeta, lead_session: &str) {
+        let id = meta.id.clone();
+        if self.sessions.contains_key(&id) {
+            return;
+        }
+        let home = self.home_of(lead_session);
+        self.sessions.insert(id.clone(), SessionState::fresh(meta, false));
+        self.order.retain(|x| *x != id);
+        let at = self.order.iter().position(|x| x == lead_session).map_or(0, |i| i + 1);
+        self.order.insert(at, id.clone());
+        self.homes.insert(id, home);
     }
 
     pub fn remove_session(&mut self, id: &str) {
@@ -665,6 +682,7 @@ impl Store {
                 model: s.meta.model.as_deref(),
                 effort: s.meta.effort,
                 browser_open: s.browser_open,
+                team: s.meta.team.as_ref(),
             }),
         )
     }

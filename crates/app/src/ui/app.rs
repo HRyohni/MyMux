@@ -127,6 +127,7 @@ fn handle_agent(ev: AgentEvent) {
         AgentEvent::Error { session_id, error } => STORE.write().add_info(&session_id, error, InfoLevel::Error),
         // Claude uses the browser: show it, also when the side panel shows the terminal or the board.
         AgentEvent::BrowserActivity { session_id } => show_side(&session_id, SideTab::Browser),
+        AgentEvent::Team { team, change } => super::team_panel::on_team(*team, change),
     }
 }
 
@@ -593,6 +594,7 @@ pub fn App() -> Element {
     use_effect(|| {
         let s = SETTINGS.read().clone();
         crate::updater::set_auto(s.auto_update);
+        agent().set_max_workers(s.max_workers as usize);
         js(format!("document.documentElement.dataset.theme = {}", js_str(&s.theme)));
         let zoom = s.zoom.clamp(0.5, 2.0);
         window().set_zoom_level(zoom);
@@ -750,6 +752,9 @@ pub fn App() -> Element {
             }
             if USAGE_OPEN() {
                 UsageModal {}
+            }
+            if let Some(lead) = super::team_panel::TEAM_FULL() {
+                super::team_panel::TeamFull { key: "{lead}", lead_session: lead.clone() }
             }
             if show_guide {
                 Guide {}

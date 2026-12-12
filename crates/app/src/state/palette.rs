@@ -45,6 +45,8 @@ pub enum Cmd {
     ToggleSound,
     Guide,
     Group(String),
+    /// "Novi voditelj": a lead conversation in a new group.
+    NewLead,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -128,6 +130,10 @@ pub fn command_entries(keys: &Keymap, groups: &[(String, String)]) -> Vec<Entry>
         cmd("zoomReset", t("Izvorna veličina prikaza"), "zoom reset font size", Cmd::ZoomReset),
         cmd("sound", t("Uključi/isključi zvuk kad Claude završi"), "sound mute", Cmd::ToggleSound),
         cmd("guide", t("Pokaži vodič"), "guide tour help", Cmd::Guide),
+        Entry {
+            detail: t("jedan razgovor koji pokreće i prati radnike, s dijagramom tima"),
+            ..cmd("newLead", t("Novi voditelj"), "new lead team workers orchestrator diagram", Cmd::NewLead)
+        },
     ]);
     out.extend(groups.iter().enumerate().map(|(i, (id, name))| Entry {
         shortcut: (i < 9).then(|| format!("Ctrl+{}", i + 1)),

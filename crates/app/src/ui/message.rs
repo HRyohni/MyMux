@@ -1,6 +1,6 @@
 //! One chat item: a prompt (with edit, retry, branch and rewind), a reply, a result line or a note.
 
-use super::common::{ClaudeLogo, CopyButton, Icon, Modal, Shared};
+use super::common::{ClaudeLogo, CopyButton, Icon, Shared};
 use super::icons;
 use super::markdown::Markdown;
 use super::tool_card::ToolCard;
@@ -9,7 +9,11 @@ use crate::runtime::{agent, err_text, STORE};
 use crate::state::reducer::{Block, ChatItem, InfoLevel};
 use base64::Engine;
 use dioxus::prelude::*;
-use mymux_core::types::{ImageAttachment, RewindResult};
+use super::markdown::SessionCtx;
+use super::timeline::{checkpoint_time, RewindDialog, RewindTarget, TimelineCtx};
+use crate::runtime::format_date;
+use crate::state::checkpoints::checkpoints;
+use mymux_core::types::ImageAttachment;
 use mymux_core::{t, tv};
 
 /// Where a top-level message lives; nested subagent messages have none and get no actions.
@@ -69,9 +73,10 @@ fn run_action(mut working: Signal<bool>, sid: String, what: String, fut: ActionF
 }
 
 #[component]
-fn UserActions(text: String, uuid: Option<String>, images: Vec<String>, ctx: MessageCtx) -> Element {
+fn UserActions(item_id: String, text: String, uuid: Option<String>, images: Vec<String>, time: Option<i64>, ctx: MessageCtx) -> Element {
     let working = use_signal(|| false);
-    let mut rewind = use_signal(|| None::<RewindResult>);
+    let mut rewind = use_signal(|| None::<RewindTarget>);
+    let cwd = try_use_context::<SessionCtx>().map(|c| c.cwd).unwrap_or_default();
     let pane = ctx.pane_id.clone();
     let run = move |sid: String, what: String, fut: ActionFuture| run_action(working, sid, what, fut);
     let edit = {
@@ -107,37 +112,15 @@ fn UserActions(text: String, uuid: Option<String>, images: Vec<String>, ctx: Mes
             }));
         }
     };
-    let preview_rewind = {
-        let (sid, uuid) = (ctx.session_id.clone(), uuid.clone().unwrap_or_default());
+    let open_rewind = {
+        let (sid, uuid, id, text) = (ctx.session_id.clone(), uuid.clone().unwrap_or_default(), item_id.clone(), text.clone());
         move |_| {
-            let (sid, uuid) = (sid.clone(), uuid.clone());
-            run(sid.clone(), t("Vraćanje datoteka nije moguće"), Box::pin(async move {
-                let r = agent().rewind_files(&sid, &uuid, true).await?;
-                if !r.can_rewind {
-                    anyhow::bail!(r.error.clone().unwrap_or_else(|| t("za ovu poruku nema spremljenog stanja datoteka")));
-                }
-                rewind.set(Some(r));
-                Ok(())
-            }));
+            // Claude's changes from this prompt on give the dialog its per-file line counts.
+            let since = STORE.read().sessions.get(&sid).and_then(|s| checkpoints(&s.items).into_iter().find(|c| c.id == id)).map(|c| c.since).unwrap_or_default();
+            rewind.set(Some(RewindTarget { uuid: uuid.clone(), text: text.clone(), since }));
         }
     };
-    let apply_rewind = {
-        let (sid, uuid) = (ctx.session_id.clone(), uuid.clone().unwrap_or_default());
-        move |_| {
-            rewind.set(None);
-            let (sid, uuid) = (sid.clone(), uuid.clone());
-            run(sid.clone(), t("Vraćanje datoteka nije uspjelo"), Box::pin(async move {
-                let r = agent().rewind_files(&sid, &uuid, false).await?;
-                if !r.can_rewind {
-                    anyhow::bail!(r.error.clone().unwrap_or_else(|| t("nepoznata greška")));
-                }
-                let n = r.files_changed.as_ref().map_or(0, |f| f.len());
-                STORE.write().add_info(&sid, tv("Datoteke su vraćene na stanje prije ove poruke ({n} datoteka). Razgovor nije promijenjen.", &[("n", &n)]), InfoLevel::Info);
-                Ok(())
-            }));
-        }
-    };
-
+    let timeline = try_use_context::<TimelineCtx>();
     let btn = "w-6 h-6 rounded-md flex items-center justify-center text-fg-faint hover:text-fg hover:bg-bg-elev2 disabled:opacity-30 disabled:hover:bg-transparent";
     let blocked = ctx.busy || working();
     let why = if ctx.busy { format!(" ({})", t("pričekaj da Claude završi")) } else { String::new() };
@@ -156,45 +139,20 @@ fn UserActions(text: String, uuid: Option<String>, images: Vec<String>, ctx: Mes
                 Icon { svg: icons::GIT_FORK, size: 13 }
             }
             if uuid.is_some() && !ctx.ended {
-                button { class: btn, disabled: blocked, onclick: preview_rewind, title: format!("{}{why}", t("Vrati datoteke na stanje prije ove poruke")),
+                button { class: btn, disabled: blocked, onclick: open_rewind, title: format!("{}{why}", t("Vrati datoteke na stanje prije ove poruke")),
                     Icon { svg: icons::UNDO_2, size: 13 }
                 }
             }
-            if let Some(r) = rw {
-                Modal { title: t("Vrati datoteke"), on_close: move |_| rewind.set(None), width: "max-w-lg",
-                    div { class: "p-4 text-[13px] space-y-3",
-                        p {
-                            {t("Datoteke će se vratiti na stanje prije ove poruke")}
-                            if let Some(ins) = r.insertions {
-                                " ("
-                                span { class: "text-ok", "+{ins}" }
-                                " "
-                                span { class: "text-danger", "−{r.deletions.unwrap_or(0)}" }
-                                " "{t("redaka")}")"
-                            }
-                            ". "
-                            {t("Razgovor ostaje kakav jest.")}
-                        }
-                        if let Some(files) = r.files_changed.clone().filter(|f| !f.is_empty()) {
-                            ul { class: "font-mono text-[12px] bg-bg border border-border rounded-lg p-2.5 max-h-56 overflow-auto space-y-0.5",
-                                for f in files {
-                                    li { key: "{f}", class: "break-all", "{f}" }
-                                }
-                            }
-                        } else {
-                            p { class: "text-fg-muted", {t("Nema datoteka koje bi se promijenile.")} }
-                        }
-                        div { class: "flex justify-end gap-2 pt-1",
-                            button { class: "px-3 py-1.5 rounded-lg border border-border hover:bg-bg-elev2", onclick: move |_| rewind.set(None), {t("Odustani")} }
-                            button {
-                                class: "px-3 py-1.5 rounded-lg bg-accent text-black font-medium hover:brightness-110 disabled:opacity-40",
-                                disabled: r.files_changed.as_ref().is_none_or(|f| f.is_empty()),
-                                onclick: apply_rewind,
-                                {t("Vrati datoteke")}
-                            }
-                        }
-                    }
+            if let Some(tl) = timeline {
+                button { class: btn, onclick: move |_| tl.show(Some(item_id.clone())), title: t("Točke vraćanja: sve poruke i izmjene datoteka od njih"),
+                    Icon { svg: icons::HISTORY, size: 13 }
                 }
+            }
+            if let Some(ms) = time {
+                span { class: "px-1 text-[11px] text-fg-faint tabular-nums", title: format_date(ms), {checkpoint_time(ms)} }
+            }
+            if let Some(target) = rw {
+                RewindDialog { session_id: ctx.session_id.clone(), pane_id: ctx.pane_id.clone(), cwd, target, on_close: move |_| rewind.set(None) }
             }
         }
     }
@@ -203,7 +161,7 @@ fn UserActions(text: String, uuid: Option<String>, images: Vec<String>, ctx: Mes
 #[component]
 pub fn Message(item: Shared<ChatItem>, ctx: Option<MessageCtx>, #[props(default)] nested: bool) -> Element {
     match &*item {
-        ChatItem::User { id, uuid, text, images } => rsx! {
+        ChatItem::User { id, uuid, text, images, time } => rsx! {
             div { "data-item": "{id}", class: "group/msg flex justify-end fade-in",
                 div { class: "max-w-[80%] flex flex-col items-end gap-1.5",
                     if !images.is_empty() {
@@ -224,7 +182,7 @@ pub fn Message(item: Shared<ChatItem>, ctx: Option<MessageCtx>, #[props(default)
                         }
                     }
                     if let Some(ctx) = ctx.clone() {
-                        UserActions { text: text.clone(), uuid: uuid.clone(), images: images.clone(), ctx }
+                        UserActions { item_id: id.clone(), text: text.clone(), uuid: uuid.clone(), images: images.clone(), time: *time, ctx }
                     }
                 }
             }

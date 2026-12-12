@@ -1231,7 +1231,7 @@ mod tests {
 
     #[test]
     fn fork_point_by_uuid_then_text() {
-        let m = |kind: &str, uuid: &str, text: &str| HistoryMessage { kind: kind.into(), uuid: Some(uuid.into()), message: json!({ "content": text }), parent_tool_use_id: None };
+        let m = |kind: &str, uuid: &str, text: &str| HistoryMessage { kind: kind.into(), uuid: Some(uuid.into()), message: json!({ "content": text }), parent_tool_use_id: None, timestamp: None };
         let msgs = vec![m("user", "u1", "first"), m("assistant", "a1", "ok"), m("user", "u2", "second"), m("user", "u3", "second")];
         assert_eq!(fork_point(&msgs, Some("u2"), None), Some(2));
         assert_eq!(fork_point(&msgs, Some("zz"), Some(" second ")), Some(3));

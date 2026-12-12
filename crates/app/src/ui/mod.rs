@@ -22,6 +22,7 @@ pub mod selection_bubble;
 pub mod settings_modal;
 pub mod sidebar;
 pub mod split;
+pub mod timeline;
 pub mod tool_card;
 pub mod welcome;
 pub mod window_controls;

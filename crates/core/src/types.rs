@@ -278,6 +278,9 @@ pub struct HistoryMessage {
     pub uuid: Option<String>,
     pub message: Value,
     pub parent_tool_use_id: Option<String>,
+    /// When it was written (RFC 3339), if the transcript says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

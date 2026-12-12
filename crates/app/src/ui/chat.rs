@@ -1,7 +1,7 @@
 //! One conversation in a pane: header with its actions, the transcript, the cards waiting for the
 //! user, the strips above the composer, and the browser panel beside it.
 
-use super::bridge::use_controls_inset;
+use super::bridge::{use_bridge_handler, use_controls_inset};
 use super::browser_panel::BrowserPanel;
 use super::common::{copy_text, Icon, Modal, Shared};
 use super::composer::Composer;
@@ -183,6 +183,21 @@ fn ChangesModal(session_id: String, items: Shared<Vec<Rc<ChatItem>>>, cwd: Strin
     }
 }
 
+/// Messages rendered before the page has measured anything: the newest ones.
+const INITIAL_WINDOW: usize = 40;
+
+/// Index range of the messages to render, from the ids the page asked for; the newest messages
+/// when it has not asked yet or the ids are gone (the session was replaced).
+fn message_window(items: &[Rc<ChatItem>], ids: Option<&(String, Option<String>)>) -> (usize, usize) {
+    let n = items.len();
+    let newest = (n.saturating_sub(INITIAL_WINDOW), n);
+    let Some((start, end)) = ids else { return newest };
+    let pos = |id: &str| items.iter().position(|i| i.id() == id);
+    let Some(a) = pos(start) else { return newest };
+    let b = end.as_deref().and_then(pos).map_or(n, |b| b + 1);
+    (a.min(b), b)
+}
+
 #[component]
 pub fn Chat(session_id: String, pane_id: String) -> Element {
     let sid = session_id.clone();
@@ -209,11 +224,34 @@ pub fn Chat(session_id: String, pane_id: String) -> Element {
 
     // Follow the conversation while the view is at the bottom.
     let shape = session.read().as_ref().map(|s| (Rc::as_ptr(&s.items) as usize, s.pending.len(), s.elicitations.len(), s.find_open));
+    let stick_id = scroll_id.clone();
     use_effect(use_reactive!(|(shape)| {
         if shape.is_some_and(|s| !s.3) {
-            js(format!("mymuxChat.stick({})", js_str(&format!("chat-scroll-{}", session_id))));
+            js(format!("mymuxChat.stick({})", js_str(&stick_id)));
         }
     }));
+
+    // The rendered range of messages, by id: from the first to the last (None: to the end).
+    // The page asks for it as the view scrolls; until then the newest messages are shown.
+    let mut window_ids = use_signal(|| None::<(String, Option<String>)>);
+    use_bridge_handler(format!("virt:{scroll_id}"), move |m| {
+        let Some(start) = m["s"].as_str().map(str::to_string) else { return };
+        let next = Some((start, m["e"].as_str().map(str::to_string)));
+        if *window_ids.peek() != next {
+            window_ids.set(next);
+        }
+    });
+    // The page learns the message ids whenever they change (not on every streamed token).
+    let id_shape = session.read().as_ref().map(|s| (s.items.len(), s.items.first().map(|i| i.id().to_string()), s.items.last().map(|i| i.id().to_string())));
+    use_effect(use_reactive!(|(id_shape)| {
+        let _ = id_shape;
+        let ids: Vec<String> = STORE.peek().sessions.get(&session_id).map(|s| s.items.iter().map(|i| i.id().to_string()).collect()).unwrap_or_default();
+        js(format!("mymuxVirt.ids({}, {})", js_str(&format!("chat-scroll-{session_id}")), serde_json::to_string(&ids).unwrap_or_default()));
+    }));
+    use_drop({
+        let id = scroll_id.clone();
+        move || js(format!("mymuxVirt.forget({})", js_str(&id)))
+    });
 
     let Some(s) = session() else { return rsx! {} };
     let meta = s.meta.clone();
@@ -225,6 +263,7 @@ pub fn Chat(session_id: String, pane_id: String) -> Element {
     let icon_btn = "w-7 h-7 rounded-md flex items-center justify-center text-fg-muted hover:text-fg hover:bg-bg-elev2 disabled:opacity-40";
     let dot = if meta.running { "bg-accent pulse" } else if meta.ended { "bg-fg-faint" } else { "bg-ok" };
     let last_is_user = items.last().is_some_and(|i| matches!(&**i, ChatItem::User { .. }));
+    let (lo, hi) = message_window(&items, window_ids.read().as_ref());
 
     let info = |sid: &str, text: String, level| STORE.write().add_info(sid, text, level);
     let mut commit_rename = {
@@ -301,6 +340,7 @@ pub fn Chat(session_id: String, pane_id: String) -> Element {
             FindBar {
                 container: scroll_id.clone(),
                 version: Rc::as_ptr(&items) as usize,
+                items: Some(shared.clone()),
                 on_close: {
                     let sid = sid.clone();
                     move |_| STORE.write().set_find_open(&sid, false)
@@ -317,8 +357,15 @@ pub fn Chat(session_id: String, pane_id: String) -> Element {
                         div { class: "text-xs mt-2 font-mono", "{meta.cwd}" }
                     }
                 }
-                for it in items.iter() {
-                    Message { key: "{it.id()}", item: Shared(it.clone()), ctx: Some(ctx.clone()) }
+                // Only the messages near the viewport are rendered (assets/bridge.js, mymuxVirt).
+                div { "data-vlist": "",
+                    div { "data-vtop": "" }
+                    for it in items[lo..hi].iter() {
+                        div { key: "{it.id()}", "data-vid": "{it.id()}", class: "mymux-vitem",
+                            Message { item: Shared(it.clone()), ctx: Some(ctx.clone()) }
+                        }
+                    }
+                    div { "data-vbot": "" }
                 }
                 for p in s.pending.iter().cloned() {
                     PermissionCard { key: "{p.request_id}", req: p }

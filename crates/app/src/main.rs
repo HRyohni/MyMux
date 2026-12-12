@@ -9,6 +9,7 @@ mod platform;
 mod runtime;
 mod state;
 mod storage;
+mod terminal;
 mod ui;
 
 use dioxus::desktop::{Config, LogicalSize, WindowBuilder};

@@ -180,6 +180,7 @@ pub fn close_session(session_id: &str) {
     }
     browser().close_session(session_id);
     crate::ui::code_editor::forget_session(session_id);
+    crate::ui::terminal_panel::close_session_terms(session_id);
     STORE.write().remove_session(session_id);
 }
 

@@ -152,10 +152,10 @@ fn side_path(s: &str) -> Option<String> {
 
 /// The path of `diff --git a/x b/x` when nothing better is known (binary files, mode changes).
 fn path_from_git_line(rest: &str) -> String {
-    if rest.starts_with('"') {
+    if let Some(quoted) = rest.strip_prefix('"') {
         // Quoted names: the second one starts after the closing quote.
-        if let Some(end) = rest[1..].find("\" ").map(|e| e + 1) {
-            return side_path(rest[end + 2..].trim()).unwrap_or_default();
+        if let Some(end) = quoted.find("\" ") {
+            return side_path(quoted[end + 2..].trim()).unwrap_or_default();
         }
     }
     // Unquoted "a/X b/X": both halves are the same length when the name did not change.

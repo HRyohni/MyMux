@@ -629,4 +629,7 @@ pub(crate) static CHAT: &[(&str, &str)] = &[
     (r"Korisnik", r"User"),
     (r"Radna mapa", r"Working folder"),
     (r"Model", r"Model"),
+(r"Claude Code nije pronađen. Instaliraj ga (claude) ili postavi MYMUX_CLAUDE_PATH.", r"Claude Code was not found. Install it (claude) or set MYMUX_CLAUDE_PATH."),
+    (r"Claude Code se nije pokrenuo ({path})", r"Claude Code did not start ({path})"),
+    (r"Claude Code proces je završio", r"The Claude Code process ended"),
 ];

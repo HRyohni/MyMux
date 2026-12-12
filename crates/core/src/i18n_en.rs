@@ -106,6 +106,7 @@ pub(crate) static MAIN: &[(&str, &str)] = &[
     (r"Poruka commita je prazna", r"The commit message is empty"),
     (r"Ime grane smije sadržavati slova, brojke, točku, crticu i kosu crtu", r"The branch name may contain letters, digits, dots, hyphens and slashes"),
     (r"Verzija {version} je preuzeta i instalirat će se pri zatvaranju aplikacije.", r"Version {version} has been downloaded and will be installed when the app closes."),
+    (r"Verzija {version} je dostupna na GitHubu. Klik otvara stranicu izdanja.", r"Version {version} is available on GitHub. Click to open the release page."),
     (r"Odustani", r"Cancel"),
     (r"Drži za brza pitanja", r"Hold for quick questions"),
 ];

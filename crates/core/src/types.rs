@@ -159,6 +159,12 @@ pub struct CreateSessionOptions {
     /// Start the CLI only when the first prompt is sent (restored conversations).
     #[serde(default)]
     pub lazy: bool,
+    /// Start with extended thinking off.
+    #[serde(default)]
+    pub thinking_off: bool,
+    /// Fast mode to apply when the CLI starts; None leaves Claude Code's own setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fast_mode: Option<bool>,
 }
 
 /// An MCP server asking the user for input (a form) or to finish a step in the browser (a URL).

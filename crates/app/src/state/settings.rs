@@ -1,11 +1,13 @@
 //! Persisted app settings (`mymux.settings`, same JSON as the Electron app).
 
+use super::folder_defaults::FolderDefaults;
 use super::keys::{default_keys, Keymap, ACTIONS};
 use crate::storage;
 use mymux_core::pie::{default_quick_asks, QuickAsk};
 use mymux_core::types::{EffortLevel, McpServers};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// A reusable prompt offered from the composer menu.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +37,8 @@ pub struct Settings {
     pub quick_asks: Vec<QuickAsk>,
     /// MCP servers added in the app; every new session gets them on top of Claude Code's own.
     pub mcp_servers: McpServers,
+    /// Defaults of new conversations by working folder (normalized path -> overrides).
+    pub folder_defaults: BTreeMap<String, FolderDefaults>,
     /// The first-start walkthrough was seen (or skipped).
     pub onboarded: bool,
 }
@@ -53,6 +57,7 @@ impl Default for Settings {
             prompts: vec![],
             quick_asks: default_quick_asks(),
             mcp_servers: McpServers::new(),
+            folder_defaults: BTreeMap::new(),
             onboarded: false,
         }
     }
@@ -108,6 +113,9 @@ pub fn from_saved(saved: Option<&Value>, legacy_sound: Option<&str>, system: &st
     if let Some(v) = saved.get("mcpServers").and_then(|v| serde_json::from_value(v.clone()).ok()) {
         s.mcp_servers = v;
     }
+    if let Some(v) = saved.get("folderDefaults").and_then(|v| serde_json::from_value(v.clone()).ok()) {
+        s.folder_defaults = v;
+    }
     // Settings saved before the walkthrough existed mean the app is not new to this user.
     s.onboarded = saved.get("onboarded").and_then(Value::as_bool).unwrap_or(true);
     // Existing users keep Croatian; a new install follows the system language.
@@ -154,7 +162,8 @@ mod tests {
 
     #[test]
     fn round_trips_through_json() {
-        let s = Settings { zoom: 1.25, ..Default::default() };
+        let mut s = Settings { zoom: 1.25, ..Default::default() };
+        crate::state::folder_defaults::save_for(&mut s, "C:\\Work", Some("opus"), None, "plan", false, true);
         let v = serde_json::to_value(&s).unwrap();
         assert_eq!(v["quickAsks"][0]["id"], "explain");
         assert_eq!(from_saved(Some(&v), None, "en"), Settings { onboarded: false, ..s });

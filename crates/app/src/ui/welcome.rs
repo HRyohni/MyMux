@@ -5,6 +5,7 @@ use super::common::Icon;
 use super::icons;
 use crate::actions::{archive_stored_session, delete_stored_session, open_session, session_defaults};
 use crate::runtime::{blocking, err_text, format_date, SETTINGS, STORE};
+use crate::state::folder_defaults::resolve;
 use crate::state::layout::leaves;
 use crate::state::store::{read_recent, Place, RecentEntry, PERMISSION_MODES};
 use crate::storage;
@@ -40,9 +41,9 @@ fn label(r: &StoredSessionInfo) -> String {
 #[component]
 pub fn Welcome(pane_id: String) -> Element {
     let mut cwd = use_signal(|| storage::get("mymux.cwd").filter(|c| !c.is_empty()).unwrap_or_else(|| dirs::home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default()));
-    // Follows the default in the settings (also when it changes while this screen is open) until a mode is picked here.
+    // Follows the defaults of the folder (or the settings, also when they change while this screen is open) until a mode is picked here.
     let mut picked = use_signal(|| None::<String>);
-    let mode = picked().unwrap_or_else(|| SETTINGS.read().default_mode.clone());
+    let mode = picked().unwrap_or_else(|| resolve(&SETTINGS.read(), &cwd.read()).mode);
     let mut show_archived = use_signal(|| false);
     let mut reload = use_signal(|| 0u32);
     let mut renaming = use_signal(|| None::<(String, String)>);
@@ -98,7 +99,6 @@ pub fn Welcome(pane_id: String) -> Element {
 
     let start = {
         let pane = pane_id.clone();
-        let mode = mode.clone();
         move |resume: Option<String>, dir: Option<String>| {
             let target = dir.unwrap_or_else(|| cwd.peek().clone());
             if target.is_empty() || busy() {
@@ -112,11 +112,11 @@ pub fn Welcome(pane_id: String) -> Element {
             next.truncate(8);
             storage::set_json(RECENT_DIRS_KEY, &next);
             recent_dirs.set(next);
-            let mode = mode.clone();
+            let mode = picked.peek().clone().unwrap_or_else(|| resolve(&SETTINGS.peek(), &target).mode);
             let pane = pane.clone();
             spawn(async move {
-                // Model and effort always come from the settings, for resumed conversations too; the mode is the one chosen here.
-                let opts = CreateSessionOptions { cwd: target, resume, permission_mode: Some(mode), ..session_defaults() };
+                // Model, effort and the rest come from the folder defaults or the settings, for resumed conversations too; the mode is the one chosen here.
+                let opts = CreateSessionOptions { resume, permission_mode: Some(mode), ..session_defaults(&target) };
                 if let Err(e) = open_session(Place::Pane(pane), opts, false).await {
                     error.set(format!("{}: {}", t("Razgovor nije otvoren"), err_text(&e)));
                 }

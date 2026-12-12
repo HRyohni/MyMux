@@ -283,13 +283,15 @@ impl AgentManager {
             permission_mode: opts.permission_mode.unwrap_or_else(|| "default".into()),
             running: false,
             asleep: true,
+            thinking_off: opts.thinking_off,
+            fast_mode: opts.fast_mode.unwrap_or(false),
             created_at: now_ms(),
             ..Default::default()
         };
         let session = Session {
             meta,
             rt: None,
-            want: Want { model, effort: opts.effort, fast_mode: None, mcp_servers: opts.mcp_servers },
+            want: Want { model, effort: opts.effort, fast_mode: opts.fast_mode, mcp_servers: opts.mcp_servers },
             last_active: Instant::now(),
             idle: None,
             queue: vec![],

@@ -4,7 +4,7 @@
 use super::bridge::use_bridge_handler;
 use super::common::Icon;
 use super::icons;
-use crate::actions::{close_session, element_context, element_images, open_session, tab_context};
+use crate::actions::{close_session, element_context, element_images, open_session, save_folder_defaults, tab_context};
 use crate::runtime::{agent, browser, err_text, format_date, format_int, js, js_str, SETTINGS, STORE};
 use crate::state::reducer::InfoLevel;
 use crate::state::store::{effort_label, fallback_models, Place, PERMISSION_MODES};
@@ -655,6 +655,19 @@ pub fn Composer(session_id: String, pane_id: String) -> Element {
                             if meta.fast_mode {
                                 Icon { svg: icons::CHECK, size: 13, class: "text-ok" }
                             }
+                        }
+                        button {
+                            class: menu_item,
+                            title: t("Novi razgovori u ovoj mapi kreću s ovim modelom, effortom, načinom odobravanja, razmišljanjem i brzim načinom (Postavke → Zadano po mapama)"),
+                            onclick: {
+                                let sid = sid.clone();
+                                move |_| {
+                                    menu_open.set(false);
+                                    save_folder_defaults(&sid);
+                                }
+                            },
+                            Icon { svg: icons::FOLDER, size: 14 }
+                            {t("Spremi kao zadano za ovu mapu")}
                         }
                         div { class: "mt-1 pt-1 border-t border-border",
                             div { class: "px-3 py-1 text-[10.5px] uppercase tracking-wider text-fg-faint", {t("Predlošci")} }

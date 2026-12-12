@@ -1,6 +1,7 @@
 //! Components (port of src/renderer/src/components).
 
 pub mod app;
+pub mod broadcast;
 pub mod bridge;
 pub mod browser_panel;
 pub mod chat;
@@ -12,12 +13,15 @@ pub mod elicitation;
 pub mod login_card;
 pub mod file_tree;
 pub mod find_bar;
+pub mod folder_defaults;
 pub mod git_modal;
 pub mod guide;
 pub mod icons;
+pub mod inbox;
 pub mod markdown;
 pub mod message;
 pub mod overview;
+pub mod palette;
 pub mod permission;
 pub mod selection_bubble;
 pub mod settings_modal;

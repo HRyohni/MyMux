@@ -72,8 +72,13 @@ const SECONDARY: &str = "px-3 py-1.5 rounded-lg border border-border bg-bg-elev 
 const INPUT: &str = "w-full bg-bg border border-border rounded-lg px-2.5 py-1.5 text-[13px] outline-none focus:border-border-strong";
 
 fn send(req: &ElicitationRequest, a: ElicitationAnswer) {
-    STORE.write().resolve_elicitation(&req.session_id, &req.request_id);
-    agent().answer_elicitation(&req.request_id, a);
+    answer_elicitation(&req.session_id, &req.request_id, a);
+}
+
+/// Answers an MCP server's request: the card goes away and the server gets the answer (cards and the inbox).
+pub fn answer_elicitation(session_id: &str, request_id: &str, a: ElicitationAnswer) {
+    STORE.write().resolve_elicitation(session_id, request_id);
+    agent().answer_elicitation(request_id, a);
 }
 
 #[component]

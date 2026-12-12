@@ -5,10 +5,11 @@ use super::diff_view::DiffView;
 use super::icons;
 use super::markdown::Markdown;
 use crate::runtime::{agent, STORE};
+use crate::state::inbox::{allow, allow_always, approve_plan, deny_tool, keep_planning, skip_question};
 use crate::state::reducer::edits_of;
 use dioxus::prelude::*;
 use mymux_core::types::{PermissionAnswer, PermissionRequest};
-use mymux_core::{t, tv};
+use mymux_core::t;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -23,8 +24,13 @@ fn describe(req: &PermissionRequest) -> String {
 }
 
 fn answer(req: &PermissionRequest, a: PermissionAnswer) {
-    STORE.write().resolve_permission(&req.session_id, &req.request_id);
-    agent().answer_permission(&req.request_id, a);
+    answer_permission(&req.session_id, &req.request_id, a);
+}
+
+/// Answers a permission request: the card goes away and the CLI gets the answer (cards and the inbox).
+pub fn answer_permission(session_id: &str, request_id: &str, a: PermissionAnswer) {
+    STORE.write().resolve_permission(session_id, request_id);
+    agent().answer_permission(request_id, a);
 }
 
 pub(super) const PRIMARY: &str = "px-3 py-1.5 rounded-lg bg-accent text-black text-[13px] font-medium hover:brightness-110 disabled:opacity-40 disabled:hover:brightness-100";
@@ -181,7 +187,7 @@ fn QuestionCard(req: PermissionRequest) -> Element {
                 button { class: PRIMARY, disabled: !complete, onclick: move |_| submit(), {t("Odgovori")} }
                 button {
                     class: "{SECONDARY} text-fg-muted",
-                    onclick: move |_| answer(&req, PermissionAnswer::Deny { message: Some(t("Korisnik nije odgovorio na pitanje; nastavi bez odgovora ili pitaj drugačije.")) }),
+                    onclick: move |_| answer(&req, skip_question()),
                     {t("Preskoči")}
                 }
             }
@@ -196,21 +202,11 @@ fn PlanCard(req: PermissionRequest) -> Element {
     let plan = req.input["plan"].as_str().unwrap_or("").to_string();
     let approve = {
         let req = req.clone();
-        move |mode: &str| {
-            answer(&req, PermissionAnswer::Allow { updated_permissions: Some(vec![json!({ "type": "setMode", "mode": mode, "destination": "session" })]), updated_input: None })
-        }
+        move |mode: &str| answer(&req, approve_plan(mode))
     };
     let keep_planning = {
         let req = req.clone();
-        move || {
-            let f = feedback.read().trim().to_string();
-            let message = if f.is_empty() {
-                t("Korisnik još ne odobrava plan. Ostani u načinu planiranja i pitaj što treba promijeniti.")
-            } else {
-                tv("Korisnik želi izmjene plana: {feedback}", &[("feedback", &f)])
-            };
-            answer(&req, PermissionAnswer::Deny { message: Some(message) });
-        }
+        move || answer(&req, keep_planning(&feedback.read()))
     };
     let (a1, a2, k1, k2) = (approve.clone(), approve, keep_planning.clone(), keep_planning);
     rsx! {
@@ -253,11 +249,7 @@ fn ToolPermissionCard(req: PermissionRequest) -> Element {
     let edits = edits_of(&req.tool_name, &req.input);
     let deny = {
         let req = req.clone();
-        move || {
-            let r = reason.read().trim().to_string();
-            let message = if r.is_empty() { t("Korisnik je odbio ovaj alat") } else { tv("Korisnik je odbio ovaj alat. Razlog: {reason}", &[("reason", &r)]) };
-            answer(&req, PermissionAnswer::Deny { message: Some(message) });
-        }
+        move || answer(&req, deny_tool(&reason.read()))
     };
     let (d1, d2) = (deny.clone(), deny);
     let (r1, r2) = (req.clone(), req.clone());
@@ -284,11 +276,11 @@ fn ToolPermissionCard(req: PermissionRequest) -> Element {
                 }
             }
             div { class: "mt-3 flex flex-wrap gap-2",
-                button { class: PRIMARY, onclick: move |_| answer(&r1, PermissionAnswer::Allow { updated_permissions: None, updated_input: None }), {t("Dopusti")} }
+                button { class: PRIMARY, onclick: move |_| answer(&r1, allow()), {t("Dopusti")} }
                 if can_remember {
                     button {
                         class: SECONDARY,
-                        onclick: move |_| answer(&r2, PermissionAnswer::Allow { updated_permissions: r2.suggestions.clone(), updated_input: None }),
+                        onclick: move |_| answer(&r2, allow_always(&r2)),
                         {t("Dopusti i zapamti")}
                     }
                 }

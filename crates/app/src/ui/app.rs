@@ -6,7 +6,11 @@ use super::chat::Chat;
 use super::common::close_top_modal;
 use super::composer::CARETS;
 use super::guide::{Guide, GUIDE_KEY};
+use super::broadcast::BroadcastModal;
+use super::git_modal::GitModal;
+use super::inbox::InboxModal;
 use super::overview::OverviewModal;
+use super::palette::{PaletteModal, GIT_FOR};
 use super::selection_bubble::{selection_from, SELECTION};
 use super::settings_modal::{SettingsModal, KEY_RECORD};
 use super::sidebar::{Sidebar, TuckStrip};
@@ -80,6 +84,7 @@ fn handle_agent(ev: AgentEvent) {
             STORE.write().apply_message(&session_id, &msg);
             if msg["type"] == "result" {
                 let is_error = msg["is_error"].as_bool().unwrap_or(false);
+                STORE.write().mark_finished(&session_id, is_error);
                 if SETTINGS.peek().sound {
                     play_done(is_error);
                 }
@@ -172,8 +177,8 @@ fn handle_browser(ev: BrowserEvent) {
     }
 }
 
-/// Runs a keyboard shortcut action against the focused pane.
-fn run_action(action: ActionId) {
+/// Runs a keyboard shortcut action against the focused pane (also from the palette).
+pub fn run_action(action: ActionId) {
     let (pane, session) = {
         let st = STORE.peek();
         (st.focused_pane(), st.focused_session())
@@ -220,6 +225,8 @@ fn run_action(action: ActionId) {
         }
         ActionId::Settings => st.settings_open = !st.settings_open,
         ActionId::Overview => st.overview_open = !st.overview_open,
+        ActionId::Inbox => st.inbox_open = !st.inbox_open,
+        ActionId::Palette => st.palette_open = !st.palette_open,
     }
 }
 
@@ -321,7 +328,7 @@ fn handle_ui(msg: UiMsg) {
         UiMsg::Dev(cmd) => match cmd {
             DevCommand::Resume { sdk_session_id, cwd } => {
                 spawn(async move {
-                    let opts = mymux_core::types::CreateSessionOptions { cwd, resume: Some(sdk_session_id), ..session_defaults() };
+                    let opts = mymux_core::types::CreateSessionOptions { resume: Some(sdk_session_id), ..session_defaults(&cwd) };
                     if let Err(e) = open_session(Place::Focused, opts, false).await {
                         tracing::warn!("autoresume failed: {e:#}");
                     }
@@ -605,6 +612,17 @@ pub fn App() -> Element {
         });
     });
 
+    // A finished turn stops being unread once its conversation is on screen.
+    use_effect(|| {
+        let unseen = {
+            let st = STORE.read();
+            st.visible_sessions().iter().any(|id| st.sessions.get(id).is_some_and(|s| s.unread.is_some()))
+        };
+        if unseen {
+            STORE.write().mark_visible_read();
+        }
+    });
+
     use_wry_event_handler(|event, _| {
         if let Event::WindowEvent { event, .. } = event {
             match event {
@@ -643,6 +661,11 @@ pub fn App() -> Element {
         let g = st.active();
         (g.layout.clone(), g.id.clone(), st.settings_open, st.overview_open, st.guide_open)
     };
+    let (inbox_open, palette_open, broadcast) = {
+        let st = STORE.read();
+        (st.inbox_open, st.palette_open, st.broadcast.clone())
+    };
+    let git_for = GIT_FOR.read().clone();
     let show_guide = guide_open || !SETTINGS.read().onboarded;
 
     rsx! {
@@ -661,6 +684,18 @@ pub fn App() -> Element {
             }
             if overview_open {
                 OverviewModal { on_close: move |_| STORE.write().overview_open = false }
+            }
+            if inbox_open {
+                InboxModal { on_close: move |_| STORE.write().inbox_open = false }
+            }
+            if palette_open {
+                PaletteModal { on_close: move |_| STORE.write().palette_open = false }
+            }
+            if let Some(group_id) = broadcast {
+                BroadcastModal { key: "{group_id}", group_id: group_id.clone(), on_close: move |_| STORE.write().broadcast = None }
+            }
+            if let Some((cwd, pane_id, mode)) = git_for {
+                GitModal { cwd, pane_id, mode, on_close: move |_| *GIT_FOR.write() = None }
             }
             if show_guide {
                 Guide {}

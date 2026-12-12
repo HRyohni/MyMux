@@ -19,6 +19,8 @@ pub enum ActionId {
     Find,
     Settings,
     Overview,
+    Inbox,
+    Palette,
 }
 
 pub struct Action {
@@ -45,6 +47,8 @@ pub const ACTIONS: &[Action] = &[
     Action { id: ActionId::ToggleSidebar, key: "toggleSidebar", label: "Sakrij/prikaži bočnu traku", combo: "Ctrl+Shift+B" },
     Action { id: ActionId::Overview, key: "overview", label: "Pregled svih razgovora", combo: "Ctrl+Shift+O" },
     Action { id: ActionId::Settings, key: "settings", label: "Postavke", combo: "Ctrl+," },
+    Action { id: ActionId::Inbox, key: "inbox", label: "Čeka tebe: odobrenja, pitanja i završeni razgovori", combo: "Ctrl+I" },
+    Action { id: ActionId::Palette, key: "palette", label: "Paleta naredbi", combo: "Ctrl+K" },
 ];
 
 /// Action key -> combo.
@@ -155,6 +159,8 @@ mod tests {
         assert_eq!(action_for("Ctrl+T", &k), Some(ActionId::NewGroup));
         assert_eq!(action_for("Ctrl+Shift+\\", &k), Some(ActionId::SplitDown));
         assert_eq!(action_for("Ctrl+F", &k), Some(ActionId::Find));
+        assert_eq!(action_for("Ctrl+K", &k), Some(ActionId::Palette));
+        assert_eq!(action_for("Ctrl+I", &k), Some(ActionId::Inbox));
         assert_eq!(action_for("Ctrl+Q", &k), None);
     }
 

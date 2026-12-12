@@ -52,6 +52,8 @@ pub struct SessionState {
     pub draft: Option<Draft>,
     pub find_open: bool,
     pub browser_find_open: bool,
+    /// A turn finished while the conversation was out of view (Some(is_error)), until it is seen.
+    pub unread: Option<bool>,
 }
 
 impl PartialEq for SessionState {
@@ -69,6 +71,7 @@ impl PartialEq for SessionState {
             && self.draft == o.draft
             && self.find_open == o.find_open
             && self.browser_find_open == o.browser_find_open
+            && self.unread == o.unread
     }
 }
 
@@ -88,6 +91,7 @@ impl SessionState {
             draft: None,
             find_open: false,
             browser_find_open: false,
+            unread: None,
         }
     }
     /// Something waits for the user: a permission, a question, an MCP form or a sign-in.
@@ -121,6 +125,11 @@ pub struct Store {
     /// The walkthrough, opened again from the settings.
     pub guide_open: bool,
     pub overview_open: bool,
+    /// "Čeka tebe": everything waiting for the user across all conversations.
+    pub inbox_open: bool,
+    pub palette_open: bool,
+    /// Group whose conversations a message is being broadcast to.
+    pub broadcast: Option<String>,
     /// Models the CLI offers, learned from the first live session.
     pub models: Vec<ModelOption>,
 }
@@ -145,6 +154,9 @@ impl Default for Store {
             settings_open: false,
             guide_open: false,
             overview_open: false,
+            inbox_open: false,
+            palette_open: false,
+            broadcast: None,
             models: vec![],
         }
     }
@@ -284,6 +296,9 @@ impl Store {
     pub fn apply_meta(&mut self, meta: SessionMeta) {
         remember_recent(&meta);
         if let Some(cur) = self.session_mut(&meta.id) {
+            if meta.running {
+                cur.unread = None;
+            }
             cur.meta = meta;
             return;
         }
@@ -328,6 +343,41 @@ impl Store {
             v.push(Rc::new(ChatItem::info(text, level)));
             cur.items = Rc::new(v);
         }
+    }
+
+    /// Sessions shown in a pane of the active group.
+    pub fn visible_sessions(&self) -> Vec<String> {
+        leaves(&self.active().layout).into_iter().filter_map(|l| l.session_id).collect()
+    }
+    /// A turn ended: remembered as unread unless the conversation is on screen.
+    pub fn mark_finished(&mut self, session_id: &str, is_error: bool) {
+        let visible = self.visible_sessions().iter().any(|s| s == session_id);
+        if let Some(cur) = self.session_mut(session_id) {
+            if !visible {
+                cur.unread = Some(is_error);
+            }
+        }
+    }
+    /// Clears the unread mark of the conversations on screen; returns whether any changed.
+    pub fn mark_visible_read(&mut self) -> bool {
+        let mut changed = false;
+        for id in self.visible_sessions() {
+            if let Some(cur) = self.session_mut(&id).filter(|c| c.unread.is_some()) {
+                cur.unread = None;
+                changed = true;
+            }
+        }
+        changed
+    }
+    pub fn mark_read(&mut self, session_id: &str) {
+        if let Some(cur) = self.session_mut(session_id).filter(|c| c.unread.is_some()) {
+            cur.unread = None;
+        }
+    }
+
+    /// Conversations of a group (the sidebar's list for it), most recent first.
+    pub fn group_sessions(&self, group_id: &str) -> Vec<String> {
+        self.order.iter().filter(|id| self.sessions.contains_key(*id) && self.home_of(id) == group_id).cloned().collect()
     }
 
     pub fn add_permission(&mut self, req: PermissionRequest) {

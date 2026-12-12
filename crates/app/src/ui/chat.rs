@@ -16,15 +16,13 @@ use super::permission::PermissionCard;
 use super::selection_bubble::{Quote, SelectionBubble};
 use super::split::Split;
 use super::tool_card::TodoList;
-use crate::actions::{fork_to_split, open_file_in_panel};
+use crate::actions::{export_session, fork_to_split, open_file_in_panel};
 use crate::runtime::{agent, err_text, js, js_str, STORE};
-use crate::state::export::to_markdown;
 use crate::state::layout::{leaves, Dir};
 use crate::state::reducer::{changed_file_count, changed_files, latest_todos, ChatItem, InfoLevel, Items};
 use dioxus::prelude::*;
 use mymux_core::types::BackgroundTask;
 use mymux_core::{t, tv};
-use regex::Regex;
 use std::rc::Rc;
 
 /// Agents and shells still running in the background, each with its own stop button.
@@ -260,22 +258,8 @@ pub fn Chat(session_id: String, pane_id: String) -> Element {
         }
     };
     let export_chat = {
-        let (sid, meta, items) = (sid.clone(), meta.clone(), items.clone());
-        move |_| {
-            let bad = Regex::new(r#"[\\/:*?"<>|]+"#).unwrap();
-            let base: String = bad.replace_all(&meta.title, " ").trim().chars().take(60).collect();
-            let name = format!("{}.md", if base.is_empty() { t("razgovor") } else { base });
-            let md = to_markdown(&items, &meta.title, &meta.cwd, meta.model.as_deref());
-            let sid = sid.clone();
-            spawn(async move {
-                let Some(path) = crate::platform::save_export_path(&name).await else { return };
-                let p = path.clone();
-                match crate::runtime::blocking(move || mymux_store::export::write_export(&p, &md)).await {
-                    Ok(()) => info(&sid, tv("Razgovor je spremljen u {path}", &[("path", &path)]), InfoLevel::Info),
-                    Err(e) => info(&sid, format!("{}: {}", t("Izvoz nije uspio"), err_text(&e)), InfoLevel::Error),
-                }
-            });
-        }
+        let sid = sid.clone();
+        move |_| export_session(&sid)
     };
 
     let (p1, p2, p3, p4, p5) = (pane_id.clone(), pane_id.clone(), pane_id.clone(), pane_id.clone(), pane_id.clone());

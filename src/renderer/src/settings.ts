@@ -2,12 +2,15 @@ import { create } from 'zustand'
 import type { PermissionMode, EffortLevel, McpServerSpec } from '../../shared/ipc'
 import { DEFAULT_KEYS, type ActionId } from './keys'
 import { DEFAULT_QUICK_ASKS, type QuickAsk } from '../../shared/pie'
+import { setLang, type Lang } from '../../shared/i18n'
 
 /** A reusable prompt offered from the composer menu. */
 export interface PromptTemplate { id: string; name: string; text: string }
 
 export interface Settings {
   theme: 'dark' | 'light'
+  /** Interface language; applied at the next start. */
+  language: Lang
   /** Zoom factor of the whole UI; this is how the font size is changed. */
   zoom: number
   sound: boolean
@@ -20,13 +23,25 @@ export interface Settings {
   quickAsks: QuickAsk[]
   /** MCP servers added in the app; every new session gets them on top of Claude Code's own. */
   mcpServers: Record<string, McpServerSpec>
+  /** The first-start walkthrough was seen (or skipped). */
+  onboarded: boolean
 }
 
 const KEY = 'mymux.settings'
 
 const DEFAULTS: Settings = {
-  theme: 'dark', zoom: 1, sound: true, defaultModel: '', defaultMode: 'default', defaultEffort: '', keys: DEFAULT_KEYS,
-  prompts: [], quickAsks: DEFAULT_QUICK_ASKS, mcpServers: {},
+  theme: 'dark', language: 'hr', zoom: 1, sound: true, defaultModel: '', defaultMode: 'default', defaultEffort: '', keys: DEFAULT_KEYS,
+  prompts: [], quickAsks: DEFAULT_QUICK_ASKS, mcpServers: {}, onboarded: false,
+}
+
+function systemLang(): Lang {
+  return /^(hr|bs|sr|sh)\b/i.test(navigator.language) ? 'hr' : 'en'
+}
+
+/** Saved shortcuts of actions that still exist (removed actions are dropped). */
+function knownKeys(keys: Partial<Record<string, string>> | undefined): Partial<Record<ActionId, string>> {
+  if (!keys) return {}
+  return Object.fromEntries(Object.entries(keys).filter(([id]) => id in DEFAULT_KEYS)) as Partial<Record<ActionId, string>>
 }
 
 function load(): Settings {
@@ -38,10 +53,15 @@ function load(): Settings {
       ...DEFAULTS,
       ...(legacySound !== null ? { sound: legacySound !== '0' } : {}),
       ...saved,
-      keys: { ...DEFAULT_KEYS, ...saved?.keys },
+      // Settings saved before the walkthrough existed mean the app is not new to this user.
+      onboarded: saved ? saved.onboarded ?? true : false,
+      // Existing users keep Croatian; a new install follows the system language.
+      language: saved?.language ?? (saved ? 'hr' : systemLang()),
+      keys: { ...DEFAULT_KEYS, ...knownKeys(saved?.keys) },
     }
   } catch { return DEFAULTS }
 }
+
 
 interface SettingsStore extends Settings {
   set(patch: Partial<Settings>): void
@@ -49,8 +69,12 @@ interface SettingsStore extends Settings {
   resetKeys(): void
 }
 
+const initial = load()
+// The language is fixed for the life of the window, so everything rendered agrees.
+setLang(initial.language)
+
 export const useSettings = create<SettingsStore>((set) => ({
-  ...load(),
+  ...initial,
   set: (patch) => set(patch),
   setKey: (action, combo) => set((s) => ({ keys: { ...s.keys, [action]: combo } })),
   resetKeys: () => set({ keys: DEFAULT_KEYS }),
@@ -72,11 +96,14 @@ export function initSettings() {
     }
   }
   apply(useSettings.getState())
+  void window.mymux.window.setLanguage(initial.language)
   useSettings.subscribe((s) => {
     apply(s)
-    const { theme, zoom, sound, defaultModel, defaultMode, defaultEffort, keys, prompts, quickAsks, mcpServers } = s
+    const { theme, language, zoom, sound, defaultModel, defaultMode, defaultEffort, keys, prompts, quickAsks, mcpServers, onboarded } = s
     try {
-      localStorage.setItem(KEY, JSON.stringify({ theme, zoom, sound, defaultModel, defaultMode, defaultEffort, keys, prompts, quickAsks, mcpServers }))
+      localStorage.setItem(KEY, JSON.stringify({
+        theme, language, zoom, sound, defaultModel, defaultMode, defaultEffort, keys, prompts, quickAsks, mcpServers, onboarded,
+      }))
     } catch { /* storage unavailable */ }
   })
 }

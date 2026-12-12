@@ -2,6 +2,8 @@
 // The round "quick questions" menu behind a long press on Ask mymux. Both the chat (renderer) and
 // the browser-panel pages (src/preload/page.ts) open it, so it is plain DOM without React.
 
+import { t } from './i18n'
+
 /** A question sent straight away from the pie menu. `name` is the wedge label, `text` what is sent. */
 export interface QuickAsk { id: string; name: string; text: string }
 
@@ -99,7 +101,7 @@ function pieSvg(names: string[]) {
   }
   const cancel = make('g', { class: 'c' })
   const title = make('title')
-  title.textContent = 'Odustani'
+  title.textContent = t('Odustani')
   cancel.append(title, make('circle', { r: CANCEL_R }), make('path', { d: 'M-6 -6L6 6M6 -6L-6 6' }))
   svg.append(cancel)
   return svg

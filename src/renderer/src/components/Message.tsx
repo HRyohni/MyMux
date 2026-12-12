@@ -7,6 +7,7 @@ import ToolCard from './ToolCard'
 import Markdown, { CopyButton } from './Markdown'
 import Modal from './Modal'
 import ClaudeLogo from './ClaudeLogo'
+import { t } from '../../../shared/i18n'
 
 /** Where a top-level message lives; nested subagent messages have none and get no actions. */
 export interface MessageContext { sessionId: string; paneId: string; busy: boolean; ended: boolean }
@@ -17,7 +18,7 @@ function Thinking({ text }: { text: string }) {
   return (
     <div className="text-fg-faint text-[13px]">
       <button onClick={() => setOpen(!open)} className="flex items-center gap-1.5 hover:text-fg-muted">
-        <Brain size={13} /> Razmišljanje
+        <Brain size={13} /> {t('Razmišljanje')}
         <ChevronRight size={12} className={`transition ${open ? 'rotate-90' : ''}`} />
       </button>
       {open && <div className="mt-2 pl-5 whitespace-pre-wrap italic leading-relaxed border-l border-border ml-1.5">{text}</div>}
@@ -57,59 +58,59 @@ function UserActions({ item, ctx }: { item: UserItem; ctx: MessageContext }) {
   const edit = () => run(async () => {
     const meta = await branchBefore(sessionId, paneId, item, true)
     store().setDraft(meta.id, item.text)
-  }, 'Uređivanje nije uspjelo')
+  }, t('Uređivanje nije uspjelo'))
 
   const retry = () => run(async () => {
     const meta = await branchBefore(sessionId, paneId, item, true)
     const images = (item.images ?? []).map(toAttachment).filter((x): x is ImageAttachment => !!x)
     await window.mymux.send(meta.id, item.text, images)
-  }, 'Ponavljanje nije uspjelo')
+  }, t('Ponavljanje nije uspjelo'))
 
   const branch = () => run(async () => {
     const meta = await branchBefore(sessionId, paneId, item, false)
     store().setDraft(meta.id, item.text)
-  }, 'Grananje nije uspjelo')
+  }, t('Grananje nije uspjelo'))
 
   const previewRewind = () => run(async () => {
     const r = await window.mymux.rewindFiles(sessionId, item.uuid as string, true)
-    if (!r.canRewind) throw new Error(r.error ?? 'za ovu poruku nema spremljenog stanja datoteka')
+    if (!r.canRewind) throw new Error(r.error ?? t('za ovu poruku nema spremljenog stanja datoteka'))
     setRewind(r)
-  }, 'Vraćanje datoteka nije moguće')
+  }, t('Vraćanje datoteka nije moguće'))
 
   const applyRewind = () => run(async () => {
     setRewind(null)
     const r = await window.mymux.rewindFiles(sessionId, item.uuid as string, false)
-    if (!r.canRewind) throw new Error(r.error ?? 'nepoznata greška')
-    store().addInfo(sessionId, `Datoteke su vraćene na stanje prije ove poruke (${r.filesChanged?.length ?? 0} datoteka). Razgovor nije promijenjen.`)
-  }, 'Vraćanje datoteka nije uspjelo')
+    if (!r.canRewind) throw new Error(r.error ?? t('nepoznata greška'))
+    store().addInfo(sessionId, t('Datoteke su vraćene na stanje prije ove poruke ({n} datoteka). Razgovor nije promijenjen.', { n: r.filesChanged?.length ?? 0 }))
+  }, t('Vraćanje datoteka nije uspjelo'))
 
   const btn = 'w-6 h-6 rounded-md flex items-center justify-center text-fg-faint hover:text-fg hover:bg-bg-elev2 disabled:opacity-30 disabled:hover:bg-transparent'
   const blocked = ctx.busy || working
-  const why = ctx.busy ? ' (pričekaj da Claude završi)' : ''
+  const why = ctx.busy ? ` (${t('pričekaj da Claude završi')})` : ''
 
   return (
     <div className="flex items-center gap-0.5 opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100 transition">
-      <CopyButton text={item.text} title="Kopiraj poruku" />
-      <button className={btn} disabled={blocked} onClick={edit} title={`Uredi i pošalji ponovno: razgovor se nastavlja od prije ove poruke${why}`}><Pencil size={13} /></button>
-      <button className={btn} disabled={blocked} onClick={retry} title={`Ponovi: pošalji istu poruku ponovno od ove točke${why}`}><RotateCcw size={13} /></button>
-      <button className={btn} disabled={blocked} onClick={branch} title={`Grananje: nastavi od prije ove poruke u novom panelu${why}`}><GitFork size={13} /></button>
+      <CopyButton text={item.text} title={t('Kopiraj poruku')} />
+      <button className={btn} disabled={blocked} onClick={edit} title={t('Uredi i pošalji ponovno: razgovor se nastavlja od prije ove poruke') + why}><Pencil size={13} /></button>
+      <button className={btn} disabled={blocked} onClick={retry} title={t('Ponovi: pošalji istu poruku ponovno od ove točke') + why}><RotateCcw size={13} /></button>
+      <button className={btn} disabled={blocked} onClick={branch} title={t('Grananje: nastavi od prije ove poruke u novom panelu') + why}><GitFork size={13} /></button>
       {item.uuid && !ctx.ended && (
-        <button className={btn} disabled={blocked} onClick={previewRewind} title={`Vrati datoteke na stanje prije ove poruke${why}`}><Undo2 size={13} /></button>
+        <button className={btn} disabled={blocked} onClick={previewRewind} title={t('Vrati datoteke na stanje prije ove poruke') + why}><Undo2 size={13} /></button>
       )}
       {rewind && (
-        <Modal title="Vrati datoteke" onClose={() => setRewind(null)} width="max-w-lg">
+        <Modal title={t('Vrati datoteke')} onClose={() => setRewind(null)} width="max-w-lg">
           <div className="p-4 text-[13px] space-y-3">
             <p>
-              Datoteke će se vratiti na stanje prije ove poruke
-              {rewind.insertions !== undefined && <> (<span className="text-ok">+{rewind.insertions}</span> <span className="text-danger">−{rewind.deletions ?? 0}</span> redaka)</>}.
-              Razgovor ostaje kakav jest.
+              {t('Datoteke će se vratiti na stanje prije ove poruke')}
+              {rewind.insertions !== undefined && <> (<span className="text-ok">+{rewind.insertions}</span> <span className="text-danger">−{rewind.deletions ?? 0}</span> {t('redaka')})</>}.
+              {' '}{t('Razgovor ostaje kakav jest.')}
             </p>
             {rewind.filesChanged && rewind.filesChanged.length > 0
               ? <ul className="font-mono text-[12px] bg-bg border border-border rounded-lg p-2.5 max-h-56 overflow-auto space-y-0.5">{rewind.filesChanged.map((f) => <li key={f} className="break-all">{f}</li>)}</ul>
-              : <p className="text-fg-muted">Nema datoteka koje bi se promijenile.</p>}
+              : <p className="text-fg-muted">{t('Nema datoteka koje bi se promijenile.')}</p>}
             <div className="flex justify-end gap-2 pt-1">
-              <button onClick={() => setRewind(null)} className="px-3 py-1.5 rounded-lg border border-border hover:bg-bg-elev2">Odustani</button>
-              <button onClick={applyRewind} disabled={!rewind.filesChanged?.length} className="px-3 py-1.5 rounded-lg bg-accent text-black font-medium hover:brightness-110 disabled:opacity-40">Vrati datoteke</button>
+              <button onClick={() => setRewind(null)} className="px-3 py-1.5 rounded-lg border border-border hover:bg-bg-elev2">{t('Odustani')}</button>
+              <button onClick={applyRewind} disabled={!rewind.filesChanged?.length} className="px-3 py-1.5 rounded-lg bg-accent text-black font-medium hover:brightness-110 disabled:opacity-40">{t('Vrati datoteke')}</button>
             </div>
           </div>
         </Modal>
@@ -126,7 +127,7 @@ function Message({ item, ctx, nested = false }: { item: ChatItem; ctx?: MessageC
           {item.images && (
             <div className="flex flex-wrap justify-end gap-2">
               {item.images.map((src, i) => (
-                <img key={i} src={src} alt="Priložena slika" className="max-h-64 max-w-full rounded-xl border border-border" />
+                <img key={i} src={src} alt={t('Priložena slika')} className="max-h-64 max-w-full rounded-xl border border-border" />
               ))}
             </div>
           )}
@@ -159,7 +160,7 @@ function Message({ item, ctx, nested = false }: { item: ChatItem; ctx?: MessageC
             </div>
           )}
           {hasText && !item.streaming && !nested && (
-            <div className="opacity-0 group-hover/msg:opacity-100 transition -mt-1"><CopyButton text={text} title="Kopiraj odgovor" /></div>
+            <div className="opacity-0 group-hover/msg:opacity-100 transition -mt-1"><CopyButton text={text} title={t('Kopiraj odgovor')} /></div>
           )}
         </div>
       </div>
@@ -169,13 +170,13 @@ function Message({ item, ctx, nested = false }: { item: ChatItem; ctx?: MessageC
   if (item.kind === 'result') {
     const secs = (item.durationMs / 1000).toFixed(1)
     const cost = item.totalCostUsd - item.costUsd > 0.00005
-      ? `$${item.costUsd.toFixed(4)} · ukupno $${item.totalCostUsd.toFixed(4)}`
+      ? `$${item.costUsd.toFixed(4)} · ${t('ukupno')} $${item.totalCostUsd.toFixed(4)}`
       : `$${item.totalCostUsd.toFixed(4)}`
     return (
       <div className={`${nested ? '' : 'pl-10'} text-[11.5px] ${item.isError ? 'text-danger' : 'text-fg-faint'} fade-in`}>
         {item.isError
-          ? <span className="flex items-start gap-1.5"><AlertCircle size={13} className="mt-0.5 shrink-0" /> Greška: {item.text}</span>
-          : <span>{secs}s · {item.turns} {item.turns === 1 ? 'korak' : 'koraka'} · {cost}</span>}
+          ? <span className="flex items-start gap-1.5"><AlertCircle size={13} className="mt-0.5 shrink-0" /> {t('Greška: {error}', { error: item.text ?? '' })}</span>
+          : <span>{secs}s · {item.turns} {item.turns === 1 ? t('korak') : t('koraka')} · {cost}</span>}
       </div>
     )
   }
@@ -198,7 +199,7 @@ function InfoView({ item }: { item: Extract<ChatItem, { kind: 'info' }> }) {
           ? <span className="whitespace-pre-wrap break-words min-w-0">{item.text}</span>
           : (
             <div className="min-w-0 flex-1">
-              <button onClick={() => setOpen(!open)} title={open ? 'Sakrij detalje' : 'Prikaži detalje'} className="flex items-center gap-1.5 w-full text-left">
+              <button onClick={() => setOpen(!open)} title={open ? t('Sakrij detalje') : t('Prikaži detalje')} className="flex items-center gap-1.5 w-full text-left">
                 <span className="truncate min-w-0">{item.text.slice(0, nl)}</span>
                 <ChevronRight size={12} className={`shrink-0 transition ${open ? 'rotate-90' : ''}`} />
               </button>

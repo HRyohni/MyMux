@@ -3,13 +3,14 @@ import { Group, Panel, Separator } from 'react-resizable-panels'
 import { useStore, leaves, selectLayout, selectFocusedPane, selectActiveGroup, type Layout } from './store'
 import { useSettings, initSettings } from './settings'
 import { comboOf, actionFor, type ActionId } from './keys'
-import { openSession, restoreWorkspace, askAbout, quoteSelection, sendQuickAsk, elementContext, elementImages } from './actions'
+import { openSession, sessionDefaults, restoreWorkspace, askAbout, quoteSelection, sendQuickAsk, elementContext, elementImages } from './actions'
 import Sidebar from './components/Sidebar'
 import Chat from './components/Chat'
 import Welcome from './components/Welcome'
 import WindowControls from './components/WindowControls'
 import SettingsModal from './components/SettingsModal'
 import OverviewModal from './components/OverviewModal'
+import Guide from './components/Guide'
 import TuckStrip from './components/TuckStrip'
 import { savedSizes, saveSizes } from './sizes'
 
@@ -96,6 +97,9 @@ function runAction(action: ActionId) {
 export default function App() {
   const group = useStore(selectActiveGroup)
   const settingsOpen = useStore((s) => s.settingsOpen)
+  const guideOpen = useStore((s) => s.guideOpen)
+  const onboarded = useSettings((s) => s.onboarded)
+  const showGuide = guideOpen || !onboarded
   const overviewOpen = useStore((s) => s.overviewOpen)
 
   useEffect(() => {
@@ -144,7 +148,7 @@ export default function App() {
       }),
       window.mymux.onDevCommand((cmd) => {
         const s = useStore.getState()
-        if (cmd.type === 'resume') void openSession(selectFocusedPane(s), { cwd: cmd.cwd, resume: cmd.sdkSessionId })
+        if (cmd.type === 'resume') void openSession(selectFocusedPane(s), { cwd: cmd.cwd, resume: cmd.sdkSessionId, ...sessionDefaults() })
         else if (cmd.type === 'split') s.splitPane(selectFocusedPane(s), cmd.dir)
         else if (cmd.type === 'toggleSidebar') s.toggleSidebar()
       }),
@@ -191,11 +195,12 @@ export default function App() {
       <WindowControls />
       <Sidebar />
       <main className="flex-1 min-w-0 min-h-0 flex flex-col bg-bg">
-        <PaneTree key={group.id} layout={group.layout} />
+        <div className="flex-1 min-h-0 flex flex-col"><PaneTree key={group.id} layout={group.layout} /></div>
       </main>
       <TuckStrip />
       {settingsOpen && <SettingsModal onClose={() => useStore.getState().setSettingsOpen(false)} />}
       {overviewOpen && <OverviewModal onClose={() => useStore.getState().setOverviewOpen(false)} />}
+      {showGuide && <Guide />}
     </div>
   )
 }

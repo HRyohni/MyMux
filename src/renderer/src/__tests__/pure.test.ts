@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { diffLines, diffStats, collapseContext } from '../diff'
 import {
-  leaves, removeLeaf, paneOfSession, groupOfSession, serializeWorkspace, parseWorkspace, restoreGroups, type Group, type Layout,
+  leaves, removeLeaf, paneOfSession, groupOfSession, homeOf, serializeWorkspace, parseWorkspace, restoreGroups, type Group, type Layout,
 } from '../layout'
 import { comboOf, actionFor, DEFAULT_KEYS } from '../keys'
 import { fuzzyScore, rankFiles } from '../../../shared/fuzzy'
@@ -166,6 +166,29 @@ describe('workspace persistence', () => {
     expect(r.groups[0].focusedPane).toBe('p2')
     expect(r.order).toEqual(['new-a'])
     expect(r.activeGroup).toBe('g1')
+  })
+
+  it('keeps the group each conversation belongs to, including ones not shown in a pane', () => {
+    const two: Group[] = [...groups, { id: 'g2', name: 'Faks', layout: leaf('q1'), focusedPane: 'q1' }]
+    const withOrphan = {
+      ...state, groups: two, order: ['C', 'B', 'A'], homes: { C: 'g2' },
+      sessions: { ...state.sessions, C: { meta: meta('C', 'sdk-c'), browserOpen: false } },
+    }
+    const saved = parseWorkspace(JSON.stringify(serializeWorkspace(withOrphan)))!
+    expect(saved.sessions.find((s) => s.key === 'C')?.group).toBe('g2')
+    expect(saved.sessions.find((s) => s.key === 'A')?.group).toBe('g1')
+    const r = restoreGroups(saved, new Map([['A', 'a2'], ['C', 'c2']]))
+    expect(r.homes).toEqual({ a2: 'g1', c2: 'g2' })
+  })
+
+  it('places conversations from old workspaces by pane, else in the active group', () => {
+    const two: Group[] = [{ id: 'g0', name: 'Prva', layout: leaf('z'), focusedPane: 'z' }, ...groups]
+    const old = { ...serializeWorkspace({ ...state, groups: two, activeGroup: 'g0' }) }
+    old.sessions = old.sessions.map(({ group: _g, ...rest }) => rest)
+    const r = restoreGroups(parseWorkspace(JSON.stringify(old))!, new Map([['A', 'a2'], ['B', 'b2']]))
+    expect(r.homes).toEqual({ a2: 'g1', b2: 'g1' })
+    expect(homeOf({ groups: two, activeGroup: 'g0', homes: {} }, 'nowhere')).toBe('g0')
+    expect(homeOf({ groups: two, activeGroup: 'g0', homes: { x: 'deleted' } }, 'x')).toBe('g0')
   })
 
   it('rejects missing, corrupt and structurally invalid data', () => {

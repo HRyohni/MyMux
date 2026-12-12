@@ -1,5 +1,6 @@
 import { memo, useMemo } from 'react'
 import { diffLines, collapseContext } from '../diff'
+import { t } from '../../../shared/i18n'
 
 /**
  * Unified line diff of two texts. `numbered` shows line numbers, which only mean something when the
@@ -7,7 +8,7 @@ import { diffLines, collapseContext } from '../diff'
  */
 function DiffView({ oldText, newText, numbered = false }: { oldText: string; newText: string; numbered?: boolean }) {
   const rows = useMemo(() => collapseContext(diffLines(oldText, newText)), [oldText, newText])
-  if (rows.length === 0) return <div className="text-[12px] text-fg-faint px-2.5 py-2">(nema razlike)</div>
+  if (rows.length === 0) return <div className="text-[12px] text-fg-faint px-2.5 py-2">{t('(nema razlike)')}</div>
   return (
     <div className="font-mono text-[12px] leading-[1.5] rounded-lg overflow-auto border border-border bg-bg max-h-96">
       <table className="border-collapse min-w-full">
@@ -16,7 +17,7 @@ function DiffView({ oldText, newText, numbered = false }: { oldText: string; new
             if (r.type === 'gap') {
               return (
                 <tr key={i} className="text-fg-faint bg-bg-elev">
-                  <td colSpan={numbered ? 3 : 2} className="px-2.5 py-0.5 select-none">⋯ {r.hidden} nepromijenjenih redaka</td>
+                  <td colSpan={numbered ? 3 : 2} className="px-2.5 py-0.5 select-none">⋯ {t('{n} nepromijenjenih redaka', { n: r.hidden })}</td>
                 </tr>
               )
             }

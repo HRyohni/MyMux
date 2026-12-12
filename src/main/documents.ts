@@ -10,6 +10,7 @@ import * as XLSXns from 'xlsx'
 // xlsx ships CommonJS; under ESM the API lives on `default`.
 const XLSX = ((XLSXns as unknown as { default?: typeof XLSXns }).default ?? XLSXns) as typeof XLSXns
 import { marked } from 'marked'
+import { t } from '../shared/i18n'
 
 const STYLE = `
   :root { color-scheme: light; }
@@ -128,7 +129,7 @@ async function renderPptx(abs: string): Promise<string> {
   }
   const name = basename(abs)
   return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(name)}</title><style>${STYLE}</style></head>
-<body><div class="src">${esc(abs)} · pojednostavljeni prikaz (tekst, tablice, slike, bilješke)</div>${parts.join('') || '<div class="page">Prezentacija nema slajdova.</div>'}</body></html>`
+<body><div class="src">${esc(abs)} · ${esc(t('pojednostavljeni prikaz (tekst, tablice, slike, bilješke)'))}</div>${parts.join('') || `<div class="page">${esc(t('Prezentacija nema slajdova.'))}</div>`}</body></html>`
 }
 
 async function render(abs: string): Promise<{ html: string; wide: boolean } | null> {

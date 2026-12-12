@@ -94,6 +94,10 @@ body {
 .md ul { list-style: disc; } .md ol { list-style: decimal; }
 .md li + li { margin-top: 0.25em; }
 .md a { color: var(--color-link); text-decoration: underline; text-underline-offset: 2px; }
+.md a.md-path { text-decoration-style: dotted; cursor: pointer; }
+.md a.md-path:has(code) { text-decoration: none; }
+.md a.md-path code { color: var(--color-link); text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 2px; }
+.md a.md-path:hover code, .md a.md-path:hover { text-decoration-style: solid; text-decoration-line: underline; }
 .md code { font-family: var(--font-mono); font-size: 0.9em; background: var(--color-bg-elev2); padding: 0.12em 0.4em; border-radius: 5px; }
 .md pre { background: var(--color-bg-code); padding: 12px 14px; overflow-x: auto; margin: 0; }
 .md pre code { background: transparent; padding: 0; font-size: 12.5px; line-height: 1.55; }

@@ -6,12 +6,13 @@ import { readdir } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { marked } from 'marked'
 import type { DirEntry, HistoryMessage, TranscriptHit } from '../shared/ipc'
+import { t } from '../shared/i18n'
 
 /** One level of the working folder for the file tree: folders first, then files, by name. */
 export async function listDir(cwd: string, rel: string): Promise<DirEntry[]> {
   const dir = resolve(cwd, rel)
   const back = relative(resolve(cwd), dir)
-  if (back.startsWith('..') || isAbsolute(back)) throw new Error('Mapa je izvan radne mape')
+  if (back.startsWith('..') || isAbsolute(back)) throw new Error(t('Mapa je izvan radne mape'))
   const entries = await readdir(dir, { withFileTypes: true })
   return entries
     .filter((e) => e.name !== '.git' && (e.isDirectory() || e.isFile()))
@@ -101,12 +102,12 @@ export function settingsPaths(cwd: string): Record<'user' | 'project' | 'local',
  */
 export async function editPermissionRule(cwd: string, path: string, list: 'allow' | 'ask' | 'deny', rule: string, add: boolean): Promise<void> {
   const value = rule.trim()
-  if (!value) throw new Error('Pravilo je prazno')
+  if (!value) throw new Error(t('Pravilo je prazno'))
   const known = Object.values(settingsPaths(cwd)).map((p) => resolve(p))
-  if (!known.includes(resolve(path))) throw new Error('Ova datoteka postavki se ne može uređivati iz aplikacije')
+  if (!known.includes(resolve(path))) throw new Error(t('Ova datoteka postavki se ne može uređivati iz aplikacije'))
   let json: Record<string, unknown> = {}
   if (existsSync(path)) {
-    try { json = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown> } catch { throw new Error('Datoteka postavki nije ispravan JSON; uredi je ručno') }
+    try { json = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown> } catch { throw new Error(t('Datoteka postavki nije ispravan JSON; uredi je ručno')) }
   }
   const perms = (json.permissions && typeof json.permissions === 'object' ? json.permissions : {}) as Record<string, unknown>
   const cur = Array.isArray(perms[list]) ? (perms[list] as string[]) : []

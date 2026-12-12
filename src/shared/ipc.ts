@@ -38,6 +38,8 @@ export interface SessionMeta {
   permissionMode: PermissionMode
   running: boolean
   ended?: boolean   // SDK process finished; session must be resumed to continue
+  /** No CLI process right now (restored, or idle for a while); the next prompt starts one. */
+  asleep?: boolean
   remoteUrl?: string // claude.ai link while Remote Control is on
   compacting?: boolean
   /** What Claude expects the user to say next, offered as a one-click prompt. */
@@ -60,6 +62,8 @@ export interface CreateSessionOptions {
   effort?: EffortLevel
   title?: string
   mcpServers?: Record<string, McpServerSpec>
+  /** Start the CLI only when the first prompt is sent (restored conversations). */
+  lazy?: boolean
 }
 
 /** An MCP server asking the user for input (a form) or to finish a step in the browser (a URL). */
@@ -212,6 +216,10 @@ export interface WindowApi {
   close(): Promise<void>
   isMaximized(): Promise<boolean>
   setZoom(factor: number): Promise<void>
+  /** Tells the main process which language its own texts (tool descriptions, dialogs, tray) use. */
+  setLanguage(lang: 'hr' | 'en'): Promise<void>
+  /** Restarts the app (to apply a language change). */
+  relaunch(): Promise<void>
   /** Sessions waiting for the user and sessions working, shown on the tray icon. */
   setActivity(waiting: number, running: number): Promise<void>
   onMaximized(cb: (maximized: boolean) => void): () => void
@@ -311,6 +319,8 @@ export interface MymuxApi {
   writeFile(path: string, content: string, expectedMtime: number | null): Promise<number>
   /** Null when the file is gone. */
   fileMtime(path: string): Promise<number | null>
+  /** Where `path` exists: as given if absolute, else under one of `bases` or `cwd`. Null when nowhere. */
+  resolvePath(cwd: string, bases: string[], path: string): Promise<{ path: string; dir: boolean } | null>
   listDir(cwd: string, rel: string): Promise<DirEntry[]>
   stopTask(sessionId: string, taskId: string): Promise<void>
   setThinking(sessionId: string, enabled: boolean): Promise<void>

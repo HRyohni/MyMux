@@ -1,5 +1,6 @@
 import { app, Notification } from 'electron'
 import electronUpdater from 'electron-updater'
+import { t } from '../shared/i18n'
 
 /**
  * Checks the release feed configured under `build.publish` in package.json, downloads a newer
@@ -14,7 +15,7 @@ export function initAutoUpdate() {
   autoUpdater.on('error', (err) => console.error('[update]', err.message))
   autoUpdater.on('update-downloaded', (info) => {
     if (!Notification.isSupported()) return
-    new Notification({ title: 'mymux', body: `Verzija ${info.version} je preuzeta i instalirat će se pri zatvaranju aplikacije.` }).show()
+    new Notification({ title: 'mymux', body: t('Verzija {version} je preuzeta i instalirat će se pri zatvaranju aplikacije.', { version: info.version }) }).show()
   })
   void autoUpdater.checkForUpdates().catch((err) => console.error('[update]', String(err)))
 }

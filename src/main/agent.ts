@@ -17,9 +17,13 @@ import { SessionBrowser, type CdpConnection } from './browser'
 import { createBrowserTools } from './browserTools'
 import { settingsPaths } from './extras'
 import { listLogins, runLogin } from './credentials'
+import { t } from '../shared/i18n'
 import type { BrowserWindow } from 'electron'
 
 const DEFAULT_TITLE = 'Novi razgovor'
+
+/** An idle conversation's CLI process is stopped after this long; the next prompt starts it again. */
+const IDLE_MS = (Number(process.env.MYMUX_IDLE_MINUTES) || 10) * 60_000
 
 /** Push-based async iterable used as the SDK's streaming prompt input. */
 class InputQueue implements AsyncIterable<SDKUserMessage> {
@@ -79,19 +83,31 @@ export interface AgentEvents {
 
 interface Queued { id: string; text: string; images: ImageAttachment[] }
 
-interface Session {
-  meta: SessionMeta
+/** A running CLI process behind a conversation. */
+interface Runtime {
   input: InputQueue
   q: Query
   abort: AbortController
+  /** The in-process server with the browser and session tools; kept so app-added servers can be swapped around it. */
+  ownTools: ReturnType<typeof createBrowserTools>
+}
+
+interface Session {
+  meta: SessionMeta
+  /** Null while asleep: the conversation stays open in the app, its CLI process starts on demand. */
+  rt: Runtime | null
+  /** What the user chose, reapplied whenever the CLI starts again. */
+  want: { model?: string; effort?: EffortLevel; fastMode?: boolean; mcpServers?: Record<string, McpServerSpec> }
+  lastActive: number
+  idleTimer?: ReturnType<typeof setTimeout>
   browser: SessionBrowser
   queue: Queued[]
   /** The user pressed stop: leave queued messages alone instead of sending the next one. */
   interrupted: boolean
+  /** Uuids of prompts sent from here; their replay echo is already in the UI. */
+  sent: Set<string>
   /** The title was set by the user, so the first prompt must not replace it. */
   customTitle: boolean
-  /** The in-process server with the browser and session tools; kept so app-added servers can be swapped around it. */
-  ownTools: ReturnType<typeof createBrowserTools>
 }
 
 interface PendingElicitation { resolve: (r: ElicitationAnswer | null) => void; sessionId: string }
@@ -129,16 +145,13 @@ export class AgentManager {
   browserIfOpen(sessionId: string): SessionBrowser | undefined { return this.sessions.get(sessionId)?.browser }
 
   createSession(opts: CreateSessionOptions): SessionMeta {
-    if (!this.win) throw new Error('Prozor još nije spreman')
+    if (!this.win) throw new Error(t('Prozor još nije spreman'))
     const id = randomUUID()
-    const input = new InputQueue()
-    const abort = new AbortController()
     const browser = new SessionBrowser(id, opts.cwd, this.win, this.cdp.get, {
       onState: (st) => this.events.onBrowserState(st),
       onFind: (r) => this.events.onBrowserFind(r),
       onShortcut: (sc) => this.events.onBrowserShortcut(id, sc),
     })
-    const browserTools = createBrowserTools(browser, () => this.events.onBrowserActivity(id), this.sessionTools(id))
     const meta: SessionMeta = {
       id,
       sdkSessionId: opts.resume,
@@ -148,8 +161,38 @@ export class AgentManager {
       effort: opts.effort,
       permissionMode: opts.permissionMode ?? 'default',
       running: false,
+      asleep: true,
       createdAt: Date.now(),
     }
+    const session: Session = {
+      meta, rt: null, browser, queue: [], interrupted: false, sent: new Set(), customTitle: false, lastActive: Date.now(),
+      want: { model: opts.model || undefined, effort: opts.effort, mcpServers: opts.mcpServers },
+    }
+    this.sessions.set(id, session)
+    // Restored conversations wait for a prompt; ones the user just opened start right away.
+    if (!opts.lazy) this.ensure(session)
+    return { ...meta }
+  }
+
+  /** The session's CLI process, started if it is asleep. */
+  private ensure(s: Session): Runtime {
+    if (s.rt) return s.rt
+    const rt = this.start(s)
+    s.rt = rt
+    s.meta.asleep = false
+    s.meta.ended = false
+    s.lastActive = Date.now()
+    this.scheduleIdle(s)
+    this.emitMeta(s)
+    void this.pump(s, rt)
+    return rt
+  }
+
+  private start(s: Session): Runtime {
+    const id = s.meta.id
+    const input = new InputQueue()
+    const abort = new AbortController()
+    const ownTools = createBrowserTools(s.browser, () => this.events.onBrowserActivity(id), this.sessionTools(id))
 
     const canUseTool: CanUseTool = (toolName, toolInput, options) => {
       // The app's own browser tools never need approval; sending work to another session does.
@@ -161,7 +204,7 @@ export class AgentManager {
         this.pendingPermissions.set(requestId, { resolve, input: toolInput, sessionId: id })
         options.signal.addEventListener('abort', () => {
           if (this.pendingPermissions.delete(requestId)) {
-            resolve({ behavior: 'deny', message: 'Zahtjev prekinut' })
+            resolve({ behavior: 'deny', message: t('Zahtjev prekinut') })
             this.events.onPermissionResolved(id, requestId)
           }
         })
@@ -175,11 +218,11 @@ export class AgentManager {
     const q = query({
       prompt: input,
       options: {
-        cwd: opts.cwd,
-        resume: opts.resume,
-        permissionMode: meta.permissionMode,
-        model: opts.model || undefined,
-        effort: opts.effort,
+        cwd: s.meta.cwd,
+        resume: s.meta.sdkSessionId,
+        permissionMode: s.meta.permissionMode,
+        model: s.want.model,
+        effort: s.want.effort,
         canUseTool,
         onElicitation: (req, o) => new Promise<ElicitationAnswer | null>((resolve) => {
           this.pendingElicitations.set(o.requestId, { resolve, sessionId: id })
@@ -195,6 +238,8 @@ export class AgentManager {
           })
         }),
         includePartialMessages: true,
+        // Echoes every prompt the CLI takes in, so ones typed on claude.ai / the phone (Remote Control) show up too.
+        extraArgs: { 'replay-user-messages': null },
         promptSuggestions: true,
         // Hook failures are shown in the conversation.
         includeHookEvents: true,
@@ -205,11 +250,9 @@ export class AgentManager {
         settingSources: ['user', 'project', 'local'],
         systemPrompt: {
           type: 'preset', preset: 'claude_code',
-          append: 'Imaš browser panel koji korisnik vidi uživo u aplikaciji (alati mcp__mymux__browser_*). Koristi ga za web, PDF-ove i lokalne dokumente umjesto WebFetch-a kad korisnik želi nešto vidjeti. '
-            + 'U aplikaciji mogu biti otvoreni i drugi razgovori s Claudeom: mcp__mymux__session_list ih nabraja, a mcp__mymux__session_send im šalje poruku (korisnik to odobrava). Koristi ih samo kad korisnik traži suradnju između razgovora. '
-            + 'Za prijavu na stranice koristi mcp__mymux__browser_login sa spremljenim računom; nikad ne traži lozinku u razgovoru.',
+          append: t('Imaš browser panel koji korisnik vidi uživo u aplikaciji (alati mcp__mymux__browser_*). Koristi ga za web, PDF-ove i lokalne dokumente umjesto WebFetch-a kad korisnik želi nešto vidjeti. U aplikaciji mogu biti otvoreni i drugi razgovori s Claudeom: mcp__mymux__session_list ih nabraja, a mcp__mymux__session_send im šalje poruku (korisnik to odobrava). Koristi ih samo kad korisnik traži suradnju između razgovora. Za prijavu na stranice koristi mcp__mymux__browser_login sa spremljenim računom; nikad ne traži lozinku u razgovoru.'),
         },
-        mcpServers: { ...toMcpConfig(opts.mcpServers), mymux: browserTools },
+        mcpServers: { ...toMcpConfig(s.want.mcpServers), mymux: ownTools },
         // Only unlocks the "Bez pitanja" mode so the user can switch to it; the mode itself stays the user's choice.
         allowDangerouslySkipPermissions: true,
         abortController: abort,
@@ -217,28 +260,78 @@ export class AgentManager {
       },
     })
 
-    const session: Session = { meta, input, q, abort, browser, queue: [], interrupted: false, customTitle: false, ownTools: browserTools }
-    this.sessions.set(id, session)
-    void this.pump(session)
-    return meta
+    // Choices made while asleep (or before a restart) that are not start options.
+    if (s.meta.thinkingOff) void q.setMaxThinkingTokens(0).catch(() => {})
+    if (s.want.fastMode !== undefined) void q.applyFlagSettings({ fastMode: s.want.fastMode }).catch(() => {})
+    return { input, q, abort, ownTools }
+  }
+
+  /** True when stopping the CLI loses nothing: no turn, queue, prompt, background work or remote link. */
+  private canSleep(s: Session): boolean {
+    if (!s.rt || s.meta.running || s.meta.compacting || s.meta.remoteUrl || s.queue.length || s.meta.tasks?.length) return false
+    for (const p of this.pendingPermissions.values()) if (p.sessionId === s.meta.id) return false
+    for (const p of this.pendingElicitations.values()) if (p.sessionId === s.meta.id) return false
+    return true
+  }
+
+  private scheduleIdle(s: Session) {
+    clearTimeout(s.idleTimer)
+    if (!s.rt) return
+    const wait = Math.max(1000, s.lastActive + IDLE_MS - Date.now())
+    s.idleTimer = setTimeout(() => {
+      if (this.sessions.get(s.meta.id) !== s || !s.rt) return
+      if (Date.now() - s.lastActive >= IDLE_MS && this.canSleep(s)) return this.sleep(s)
+      // Busy (or recently active): the idle time counts from when it is free again.
+      if (!this.canSleep(s)) s.lastActive = Date.now()
+      this.scheduleIdle(s)
+    }, wait)
+  }
+
+  /** Stops the CLI process; the conversation stays open and resumes on the next prompt. */
+  private sleep(s: Session) {
+    const rt = s.rt
+    if (!rt) return
+    clearTimeout(s.idleTimer)
+    s.rt = null
+    s.meta.asleep = true
+    s.meta.running = false
+    s.meta.suggestion = undefined
+    rt.input.close()
+    rt.abort.abort()
+    this.emitMeta(s)
   }
 
   private emitMeta(s: Session) { this.events.onMeta({ ...s.meta }) }
 
-  private async pump(s: Session) {
+  private async pump(s: Session, rt: Runtime) {
     try {
-      for await (const msg of s.q) {
+      for await (const msg of rt.q) {
+        s.lastActive = Date.now()
         if (process.env.MYMUX_DEBUG) debugLog(msg)
+        if (msg.type === 'user' && 'isReplay' in msg && msg.isReplay) {
+          // Our own prompts were shown when sent; the rest came in over Remote Control.
+          if (msg.uuid && s.sent.delete(msg.uuid)) continue
+          const text = promptText((msg.message as { content?: unknown }).content).trim()
+          if (!msg.isSynthetic && text && !text.startsWith('<')) {
+            if (s.meta.title === DEFAULT_TITLE && !s.customTitle) s.meta.title = text.replace(/\s+/g, ' ').slice(0, 60)
+            s.meta.running = true
+            this.emitMeta(s)
+          }
+        }
         this.handle(s, msg)
         this.events.onMessage(s.meta.id, msg)
       }
     } catch (err) {
-      if (!s.abort.signal.aborted) {
+      if (!rt.abort.signal.aborted) {
         this.events.onError(s.meta.id, err instanceof Error ? err.message : String(err))
       }
     } finally {
-      s.meta.running = false
+      // Put to sleep on purpose (or closed): sleep() already reported it, and a newer process may own the state now.
+      if (s.rt !== rt) return
+      s.rt = null
+      clearTimeout(s.idleTimer)
       s.meta.ended = true
+      s.meta.running = false
       s.meta.compacting = false
       s.meta.remoteUrl = undefined
       // A session the user closed is already gone from the UI; reporting it would bring it back.
@@ -300,7 +393,8 @@ export class AgentManager {
 
   private async refreshContext(s: Session) {
     try {
-      const u = await s.q.getContextUsage()
+      if (!s.rt) return
+      const u = await s.rt.q.getContextUsage()
       const max = u.rawMaxTokens || u.maxTokens
       if (!max) return
       s.meta.context = { tokens: u.totalTokens, max, percentage: Math.round((u.totalTokens / max) * 100) }
@@ -324,8 +418,10 @@ export class AgentManager {
   }
 
   private dispatch(s: Session, text: string, images: ImageAttachment[]) {
+    const rt = this.ensure(s)
+    s.lastActive = Date.now()
     if (s.meta.title === DEFAULT_TITLE && !s.customTitle && !text.startsWith('/')) {
-      s.meta.title = text.replace(/\s+/g, ' ').slice(0, 60) || 'Slika'
+      s.meta.title = text.replace(/\s+/g, ' ').slice(0, 60) || t('Slika')
     }
     const content: SDKUserMessage['message']['content'] = images.length === 0 ? text : [
       ...images.map((img) => ({
@@ -346,7 +442,8 @@ export class AgentManager {
     }
     // The SDK does not echo prompts back, so the UI learns about them from here.
     this.events.onMessage(s.meta.id, msg)
-    s.input.push(msg)
+    s.sent.add(msg.uuid as string)
+    rt.input.push(msg)
   }
 
   cancelQueued(sessionId: string, id: string) {
@@ -368,13 +465,14 @@ export class AgentManager {
 
   async interrupt(sessionId: string) {
     const s = this.must(sessionId)
+    if (!s.rt) return
     s.interrupted = true
-    await s.q.interrupt()
+    await s.rt.q.interrupt()
   }
 
   async setPermissionMode(sessionId: string, mode: PermissionMode) {
     const s = this.must(sessionId)
-    await s.q.setPermissionMode(mode)
+    if (s.rt) await s.rt.q.setPermissionMode(mode)
     s.meta.permissionMode = mode
     this.emitMeta(s)
   }
@@ -391,7 +489,7 @@ export class AgentManager {
         updatedPermissions: answer.updatedPermissions,
       })
     } else {
-      pending.resolve({ behavior: 'deny', message: answer.message?.trim() || 'Korisnik je odbio' })
+      pending.resolve({ behavior: 'deny', message: answer.message?.trim() || t('Korisnik je odbio') })
     }
   }
 
@@ -408,64 +506,68 @@ export class AgentManager {
    * Listing is free; sending goes through the normal permission prompt.
    */
   private sessionTools(selfId: string) {
-    const text = (t: string) => ({ content: [{ type: 'text' as const, text: t }] })
+    const text = (s: string) => ({ content: [{ type: 'text' as const, text: s }] })
     const approvedLogins = new Set<string>()
     return [
-      tool('browser_login', 'Prijavi se na trenutnu stranicu računom koji je korisnik spremio u mymuxu. Bez argumenta vraća popis računa. Prvo otvori stranicu za prijavu. Korisnik odobrava prijavu, a lozinku nikad ne vidiš. Nikad ne traži lozinku u razgovoru.',
-        { account: z.string().optional().describe('Naziv spremljenog računa') },
+      tool('browser_login', t('Prijavi se na trenutnu stranicu računom koji je korisnik spremio u mymuxu. Bez argumenta vraća popis računa. Prvo otvori stranicu za prijavu. Korisnik odobrava prijavu, a lozinku nikad ne vidiš. Nikad ne traži lozinku u razgovoru.'),
+        { account: z.string().optional().describe(t('Naziv spremljenog računa')) },
         async (a) => {
           if (!a.account) {
             const rows = listLogins().map((l) => `${l.name} · ${l.origin}`)
-            return text(rows.length ? rows.join('\n') : 'Korisnik nema spremljenih računa (Postavke → Prijave).')
+            return text(rows.length ? rows.join('\n') : t('Korisnik nema spremljenih računa (Postavke → Prijave).'))
           }
           const browser = this.sessions.get(selfId)?.browser
-          if (!browser || !this.win) return text('Browser nije dostupan.')
+          if (!browser || !this.win) return text(t('Browser nije dostupan.'))
           this.events.onBrowserActivity(selfId)
           return text(await runLogin(browser, this.win, a.account, approvedLogins))
         }),
-      tool('session_list', 'Popis drugih razgovora otvorenih u aplikaciji: id, naslov, radna mapa i stanje.', {},
+      tool('session_list', t('Popis drugih razgovora otvorenih u aplikaciji: id, naslov, radna mapa i stanje.'), {},
         async () => {
           const rows = [...this.sessions.values()].filter((s) => s.meta.id !== selfId && !s.meta.ended)
-            .map((s) => `[${s.meta.id}] "${s.meta.title}" · ${s.meta.cwd} · ${s.meta.running ? 'radi' : 'slobodan'}`)
-          return text(rows.length ? rows.join('\n') : 'Nema drugih otvorenih razgovora.')
+            .map((s) => `[${s.meta.id}] "${s.meta.title}" · ${s.meta.cwd} · ${s.meta.running ? t('radi') : t('slobodan')}`)
+          return text(rows.length ? rows.join('\n') : t('Nema drugih otvorenih razgovora.'))
         }),
-      tool('session_send', 'Pošalji poruku drugom razgovoru (id iz session_list). Ako taj razgovor trenutno radi, poruka čeka u njegovom redu. Odgovor ne stiže automatski: zamoli primatelja da ti odgovori istim alatom ako ga trebaš.',
+      tool('session_send', t('Pošalji poruku drugom razgovoru (id iz session_list). Ako taj razgovor trenutno radi, poruka čeka u njegovom redu. Odgovor ne stiže automatski: zamoli primatelja da ti odgovori istim alatom ako ga trebaš.'),
         { id: z.string(), message: z.string().min(1) },
         async (a) => {
           const target = this.sessions.get(a.id)
           const self = this.sessions.get(selfId)
-          if (!target || target.meta.ended || a.id === selfId) return text('Razgovor s tim id-em nije otvoren.')
-          this.send(a.id, `[Poruka iz razgovora "${self?.meta.title ?? selfId}", id ${selfId}]\n\n${a.message}`)
-          return text(`Poslano razgovoru "${target.meta.title}".`)
+          if (!target || target.meta.ended || a.id === selfId) return text(t('Razgovor s tim id-em nije otvoren.'))
+          const header = t('[Poruka iz razgovora "{title}", id {id}]', { title: self?.meta.title ?? selfId, id: selfId })
+          this.send(a.id, `${header}\n\n${a.message}`)
+          return text(t('Poslano razgovoru "{title}".', { title: target.meta.title }))
         }),
     ]
   }
 
-  async stopTask(sessionId: string, taskId: string) { await this.must(sessionId).q.stopTask(taskId) }
+  async stopTask(sessionId: string, taskId: string) { await this.must(sessionId).rt?.q.stopTask(taskId) }
 
   async setThinking(sessionId: string, enabled: boolean) {
     const s = this.must(sessionId)
-    await s.q.setMaxThinkingTokens(enabled ? null : 0)
+    if (s.rt) await s.rt.q.setMaxThinkingTokens(enabled ? null : 0)
     s.meta.thinkingOff = !enabled
     this.emitMeta(s)
   }
 
   async setFastMode(sessionId: string, enabled: boolean) {
     const s = this.must(sessionId)
-    await s.q.applyFlagSettings({ fastMode: enabled })
+    if (s.rt) await s.rt.q.applyFlagSettings({ fastMode: enabled })
+    s.want.fastMode = enabled
     s.meta.fastMode = enabled
     this.emitMeta(s)
   }
 
   async setMcpServers(sessionId: string, servers: Record<string, McpServerSpec>) {
     const s = this.must(sessionId)
-    const r = await s.q.setMcpServers({ ...toMcpConfig(servers), mymux: s.ownTools })
+    s.want.mcpServers = servers
+    if (!s.rt) return
+    const r = await s.rt.q.setMcpServers({ ...toMcpConfig(servers), mymux: s.rt.ownTools })
     const failed = Object.entries(r.errors ?? {})
     if (failed.length) throw new Error(failed.map(([name, e]) => `${name}: ${e}`).join('; '))
   }
 
   async getUsage(sessionId: string): Promise<UsageInfo> {
-    const q = this.must(sessionId).q
+    const q = this.live(sessionId)
     const [account, usage] = await Promise.all([
       q.accountInfo().catch(() => null),
       q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET().catch(() => null),
@@ -473,7 +575,7 @@ export class AgentManager {
     const rl = usage?.rate_limits
     const extra = rl?.extra_usage
     const windows: [string, { utilization: number | null; resets_at: string | null } | null | undefined][] = [
-      ['5 sati', rl?.five_hour], ['7 dana', rl?.seven_day], ['7 dana · Opus', rl?.seven_day_opus], ['7 dana · Sonnet', rl?.seven_day_sonnet],
+      [t('5 sati'), rl?.five_hour], [t('7 dana'), rl?.seven_day], [`${t('7 dana')} · Opus`, rl?.seven_day_opus], [`${t('7 dana')} · Sonnet`, rl?.seven_day_sonnet],
     ]
     return {
       email: account?.email,
@@ -489,8 +591,11 @@ export class AgentManager {
   closeSession(sessionId: string) {
     const s = this.sessions.get(sessionId)
     if (!s) return
-    s.input.close()
-    s.abort.abort()
+    clearTimeout(s.idleTimer)
+    const rt = s.rt
+    s.rt = null
+    rt?.input.close()
+    rt?.abort.abort()
     s.browser.destroy()
     this.sessions.delete(sessionId)
   }
@@ -514,21 +619,23 @@ export class AgentManager {
 
   async setModel(sessionId: string, model?: string) {
     const s = this.must(sessionId)
-    await s.q.setModel(model)
+    if (s.rt) await s.rt.q.setModel(model)
+    s.want.model = model
     s.meta.model = model ?? s.meta.model
     this.emitMeta(s)
   }
 
   async setEffort(sessionId: string, effort: EffortLevel | null) {
     const s = this.must(sessionId)
-    await s.q.applyFlagSettings({ effortLevel: effort })
+    if (s.rt) await s.rt.q.applyFlagSettings({ effortLevel: effort })
+    s.want.effort = effort ?? undefined
     s.meta.effort = effort ?? undefined
     this.emitMeta(s)
   }
 
   async getModels(sessionId: string): Promise<ModelOption[]> {
     // The CLI may already be gone (failed start, closed session); the UI then just has no list.
-    const models = await this.must(sessionId).q.supportedModels().catch(() => [])
+    const models = await this.asleepError(sessionId).supportedModels().catch(() => [])
     return models.map((m) => ({
       value: m.value, resolved: m.resolvedModel, label: m.displayName, description: m.description,
       efforts: m.supportsEffort ? m.supportedEffortLevels : undefined,
@@ -536,12 +643,13 @@ export class AgentManager {
   }
 
   async getCommands(sessionId: string): Promise<SlashCommandInfo[]> {
-    const cmds = await this.must(sessionId).q.supportedCommands().catch(() => [])
+    // Throws while asleep, so the composer asks again once the CLI is up instead of caching nothing.
+    const cmds = await this.asleepError(sessionId).supportedCommands().catch(() => [])
     return cmds.map((c) => ({ name: c.name, description: c.description, argumentHint: c.argumentHint }))
   }
 
   async getMcpStatus(sessionId: string): Promise<McpServerInfo[]> {
-    const servers = await this.must(sessionId).q.mcpServerStatus()
+    const servers = await this.live(sessionId).mcpServerStatus()
     return servers.map((m) => ({
       name: m.name,
       status: m.status,
@@ -553,8 +661,8 @@ export class AgentManager {
     }))
   }
 
-  reconnectMcp(sessionId: string, name: string) { return this.must(sessionId).q.reconnectMcpServer(name) }
-  toggleMcp(sessionId: string, name: string, enabled: boolean) { return this.must(sessionId).q.toggleMcpServer(name, enabled) }
+  reconnectMcp(sessionId: string, name: string) { return this.live(sessionId).reconnectMcpServer(name) }
+  toggleMcp(sessionId: string, name: string, enabled: boolean) { return this.live(sessionId).toggleMcpServer(name, enabled) }
 
   /** Permission rules and hooks per settings file, as a session in `cwd` would load them. */
   async getSettingsInfo(cwd: string): Promise<SettingsSourceInfo[]> {
@@ -613,7 +721,7 @@ export class AgentManager {
           if (m.type === 'user' && promptText((m.message as { content?: unknown })?.content).trim() === want) i = k
         }
       }
-      if (i < 0) throw new Error('Poruka nije pronađena u transkriptu')
+      if (i < 0) throw new Error(t('Poruka nije pronađena u transkriptu'))
       if (i === 0) return { sdkSessionId: null }
       upTo = msgs[i - 1].uuid
     }
@@ -622,7 +730,7 @@ export class AgentManager {
   }
 
   async rewindFiles(sessionId: string, userMessageUuid: string, dryRun: boolean): Promise<RewindResult> {
-    const r = await this.must(sessionId).q.rewindFiles(userMessageUuid, { dryRun })
+    const r = await this.live(sessionId).rewindFiles(userMessageUuid, { dryRun })
     return { canRewind: r.canRewind, error: r.error, filesChanged: r.filesChanged, insertions: r.insertions, deletions: r.deletions }
   }
 
@@ -630,12 +738,12 @@ export class AgentManager {
   async setRemoteControl(sessionId: string, enabled: boolean) {
     const s = this.must(sessionId)
     // Present at runtime but missing from the SDK's public typings.
-    const q = s.q as Query & {
+    const q = this.ensure(s).q as Query & {
       enableRemoteControl?(enabled: boolean, name?: string): Promise<{ session_url?: string } | undefined>
     }
-    if (!q.enableRemoteControl) throw new Error('Ova verzija SDK-a ne podržava Remote Control')
+    if (!q.enableRemoteControl) throw new Error(t('Ova verzija SDK-a ne podržava Remote Control'))
     const res = await q.enableRemoteControl(enabled, s.meta.title === DEFAULT_TITLE ? undefined : s.meta.title)
-    if (enabled && !res?.session_url) throw new Error('Remote Control nije vratio poveznicu')
+    if (enabled && !res?.session_url) throw new Error(t('Remote Control nije vratio poveznicu'))
     s.meta.remoteUrl = enabled ? res?.session_url : undefined
     this.emitMeta(s)
     return s.meta.remoteUrl ?? null
@@ -645,9 +753,18 @@ export class AgentManager {
     return this.sessions.get(sessionId)?.meta
   }
 
+  /** The session's CLI, woken up if needed (for things the user asked for explicitly). */
+  private live(id: string): Query { return this.ensure(this.must(id)).q }
+
+  private asleepError(id: string): Query {
+    const s = this.must(id)
+    if (!s.rt) throw new Error(t('Sesija miruje'))
+    return s.rt.q
+  }
+
   private must(id: string): Session {
     const s = this.sessions.get(id)
-    if (!s) throw new Error(`Nepoznata sesija ${id}`)
+    if (!s) throw new Error(t('Nepoznata sesija {id}', { id }))
     return s
   }
 }

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { Frame, Locator } from 'playwright-core'
 import type { SessionBrowser } from './browser'
 import { loginOrigin, type LoginAccount } from '../shared/credentials'
+import { t } from '../shared/i18n'
 
 /**
  * Saved logins. Passwords are encrypted with the Windows account (safeStorage) and are only ever
@@ -22,11 +23,11 @@ function read(): Stored[] {
 export const listLogins = (): LoginAccount[] => read().map(({ name, origin, username }) => ({ name, origin, username }))
 
 export function saveLogin(name: string, url: string, username: string, password: string) {
-  if (!safeStorage.isEncryptionAvailable()) throw new Error('Šifriranje lozinki nije dostupno na ovom računalu')
+  if (!safeStorage.isEncryptionAvailable()) throw new Error(t('Šifriranje lozinki nije dostupno na ovom računalu'))
   const origin = loginOrigin(url)
-  if (!origin) throw new Error('Adresa mora biti https (http samo za localhost)')
-  if (!/^[\w.-]+$/.test(name)) throw new Error('Naziv smije imati slova, brojke, točku, crticu i podvlaku')
-  if (!username || !password) throw new Error('Upiši korisničko ime i lozinku')
+  if (!origin) throw new Error(t('Adresa mora biti https (http samo za localhost)'))
+  if (!/^[\w.-]+$/.test(name)) throw new Error(t('Naziv smije imati slova, brojke, točku, crticu i podvlaku'))
+  if (!username || !password) throw new Error(t('Upiši korisničko ime i lozinku'))
   const secret = safeStorage.encryptString(password).toString('base64')
   writeFileSync(file(), JSON.stringify([...read().filter((a) => a.name !== name), { name, origin, username, secret }], null, 2))
 }
@@ -48,9 +49,9 @@ async function approve(win: BrowserWindow, account: Stored, url: string, approve
   const { response } = await dialog.showMessageBox(win, {
     type: 'question',
     title: 'mymux',
-    message: `Claude se želi prijaviti kao ${account.username}`,
-    detail: `Račun: ${account.name}\nStranica: ${url}\n\nClaude neće vidjeti lozinku, ali nakon prijave može raditi u tom računu sve što možeš i ti.`,
-    buttons: ['Odbij', 'Dopusti jednom', 'Dopusti za ovaj razgovor'],
+    message: t('Claude se želi prijaviti kao {user}', { user: account.username }),
+    detail: `${t('Račun: {name}', { name: account.name })}\n${t('Stranica: {url}', { url })}\n\n${t('Claude neće vidjeti lozinku, ali nakon prijave može raditi u tom računu sve što možeš i ti.')}`,
+    buttons: [t('Odbij'), t('Dopusti jednom'), t('Dopusti za ovaj razgovor')],
     defaultId: 0,
     cancelId: 0,
     noLink: true,
@@ -65,11 +66,11 @@ async function approve(win: BrowserWindow, account: Stored, url: string, approve
  */
 export async function runLogin(b: SessionBrowser, win: BrowserWindow, name: string, approved: Set<string>): Promise<string> {
   const account = read().find((a) => a.name === name)
-  if (!account) return `Račun "${name}" ne postoji. Pozovi browser_login bez računa za popis.`
+  if (!account) return t('Račun "{name}" ne postoji. Pozovi browser_login bez računa za popis.', { name })
   const p = await b.getPage()
   const onOrigin = () => loginOrigin(p.url()) === account.origin
-  if (!onOrigin()) return `Račun "${name}" vrijedi samo za ${account.origin}. Trenutna stranica je druga, pa ništa nije upisano. Prvo otvori stranicu za prijavu tog računa.`
-  if (!await approve(win, account, p.url(), approved)) return 'Korisnik nije dopustio prijavu.'
+  if (!onOrigin()) return t('Račun "{name}" vrijedi samo za {origin}. Trenutna stranica je druga, pa ništa nije upisano. Prvo otvori stranicu za prijavu tog računa.', { name, origin: account.origin })
+  if (!await approve(win, account, p.url(), approved)) return t('Korisnik nije dopustio prijavu.')
 
   // Only frames of the account's own site: a login form embedded from elsewhere gets nothing.
   const find = async (selector: string): Promise<Locator | null> => {
@@ -85,27 +86,27 @@ export async function runLogin(b: SessionBrowser, win: BrowserWindow, name: stri
   try {
     let password = await find(PASSWORD)
     const user = await find(USERNAME)
-    if (!password && !user) return 'Na stranici nema polja za prijavu.'
+    if (!password && !user) return t('Na stranici nema polja za prijavu.')
     if (user) await user.fill(account.username)
     // Sites that ask for the e-mail first show the password on the next step.
     if (!password && user) {
       await user.press('Enter')
       for (let i = 0; i < 16 && !password; i++) {
         await new Promise((r) => setTimeout(r, 500))
-        if (!onOrigin()) return 'Stranica je preusmjerila prijavu na drugu domenu, pa lozinka nije upisana.'
+        if (!onOrigin()) return t('Stranica je preusmjerila prijavu na drugu domenu, pa lozinka nije upisana.')
         password = await find(PASSWORD)
       }
-      if (!password) return 'Polje za lozinku se nije pojavilo, pa lozinka nije upisana.'
+      if (!password) return t('Polje za lozinku se nije pojavilo, pa lozinka nije upisana.')
     }
     await password!.fill(safeStorage.decryptString(Buffer.from(account.secret, 'base64')))
     await password!.press('Enter')
     await b.waitSettled(2000)
     const left = await find(PASSWORD)
-    if (!left) return `Prijava je poslana. Stranica: ${p.url()}`
+    if (!left) return t('Prijava je poslana. Stranica: {url}', { url: p.url() })
     await left.fill('')
-    return `Polje za lozinku je i dalje na stranici, pa prijava vjerojatno nije uspjela (kriva lozinka, 2FA ili captcha). Stranica: ${p.url()}`
+    return t('Polje za lozinku je i dalje na stranici, pa prijava vjerojatno nije uspjela (kriva lozinka, 2FA ili captcha). Stranica: {url}', { url: p.url() })
   } catch {
-    return 'Prijava nije dovršena zbog greške na stranici.'
+    return t('Prijava nije dovršena zbog greške na stranici.')
   } finally {
     await find(PASSWORD).then((f) => f?.fill('')).catch(() => {})
     b.loginRunning = false

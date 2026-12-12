@@ -2,6 +2,10 @@
 import { ipcRenderer } from 'electron'
 import { HOLD_MS, openPie } from '../shared/pie'
 import type { PickedElement } from '../shared/ipc'
+import { setLang, t } from '../shared/i18n'
+
+// The page's own copy of the shared i18n module (bundled into page.cjs) needs the app's language.
+try { setLang(ipcRenderer.sendSync('page:language')) } catch { /* Croatian */ }
 
 /**
  * Preload of the browser panel's pages. When the user selects text, a small bubble offers
@@ -72,7 +76,7 @@ function build() {
   bubble = div('b', root)
   const ask = actionButton('ask', 'Ask mymux', [['path', { d: 'M7.9 20A9 9 0 1 0 4 16.1L2 22Z' }]], bubble)
   ask.className = 'ask'
-  ask.title = 'Drži za brza pitanja'
+  ask.title = t('Drži za brza pitanja')
   actionButton('google', 'Google it', [['circle', { cx: '11', cy: '11', r: '8' }], ['path', { d: 'm21 21-4.3-4.3' }]], bubble)
   catcher = div('catch', root)
   box = div('box', root)
@@ -86,6 +90,7 @@ function build() {
   bubble!.addEventListener('click', (e) => {
     const btn = (e.target as Element).closest('button')
     if (!e.isTrusted || !btn || !text || closePie) return
+    bubbleUsedAt = Date.now()
     ipcRenderer.send('page:selection', btn.dataset.action, text)
     hide()
     window.getSelection()?.removeAllRanges()
@@ -123,6 +128,7 @@ function hold(e: MouseEvent, onHeld: () => void, onPick: (quick: Quick) => void,
 function holdForPie(e: MouseEvent) {
   const picked = text
   hold(e, () => { bubble!.style.display = 'none' }, (quick) => {
+    bubbleUsedAt = Date.now()
     ipcRenderer.send('page:selection', 'ask', picked, quick.id)
     hide()
     window.getSelection()?.removeAllRanges()
@@ -133,14 +139,37 @@ function hide() {
   closePie?.()
   if (bubble) bubble.style.display = 'none'
   text = ''
+  pdfText = false
 }
 
+// ---- PDF viewer -------------------------------------------------------------
+
+// The PDF plugin keeps its selection to itself; main reads it after each mouse-up and sends it here.
+let pdfText = false
+let bubbleUsedAt = 0
+
+ipcRenderer.on('page:pdfSelection', (_e, picked: string, x: number, y: number) => {
+  // Main still sees the old selection right after a bubble click; don't bring the bubble back.
+  if (closePie || picking || Date.now() - bubbleUsedAt < 400) return
+  const t = picked.trim()
+  if (!t) { if (pdfText) hide(); return }
+  const px = x >= 0 ? x : window.innerWidth / 2
+  const py = y >= 0 ? y : window.innerHeight / 3
+  place(t, { left: px, top: py - 10, bottom: py + 10, width: 0 })
+  pdfText = true
+})
+
 function show() {
+  if (pdfText) return
   const sel = window.getSelection()
   const picked = sel?.toString().trim() ?? ''
   if (!sel || sel.rangeCount === 0 || !picked) return hide()
   const rect = sel.getRangeAt(0).getBoundingClientRect()
   if (rect.width === 0 && rect.height === 0) return hide()
+  place(picked, rect)
+}
+
+function place(picked: string, rect: { left: number; top: number; bottom: number; width: number }) {
   if (!host || !host.isConnected) build()
   text = picked.slice(0, MAX)
   const b = bubble!

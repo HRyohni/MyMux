@@ -4,7 +4,8 @@ import { parseWorkspace, restoreGroups, serializeWorkspace, type SavedWorkspace 
 import { unloadedAgents } from './reducer'
 import { useSettings } from './settings'
 import { googleUrl } from '../../shared/search'
-import type { CreateSessionOptions, ElementRef, ImageAttachment, SessionMeta } from '../../shared/ipc'
+import { t } from '../../shared/i18n'
+import type { BrowserTab, CreateSessionOptions, ElementRef, ImageAttachment, SessionMeta } from '../../shared/ipc'
 
 export const errText = (e: unknown) =>
   String(e instanceof Error ? e.message : e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
@@ -13,6 +14,12 @@ export const errText = (e: unknown) =>
  * Creates a session and shows it in the given pane (null: sidebar only), loading the transcript
  * and its title when resuming.
  */
+/** Model, effort and tool approval from the settings: every new conversation starts with these. */
+export function sessionDefaults(): Pick<CreateSessionOptions, 'permissionMode' | 'model' | 'effort'> {
+  const { defaultModel, defaultEffort, defaultMode } = useSettings.getState()
+  return { permissionMode: defaultMode, model: defaultModel || undefined, effort: defaultEffort || undefined }
+}
+
 export async function openSession(paneId: string | null, opts: CreateSessionOptions, browserOpen = false): Promise<SessionMeta> {
   let title = opts.title
   let missing = false
@@ -29,14 +36,14 @@ export async function openSession(paneId: string | null, opts: CreateSessionOpti
   }
   const meta = await window.mymux.createSession({ mcpServers: useSettings.getState().mcpServers, ...opts, title })
   useStore.getState().addSession(meta, paneId, browserOpen)
-  if (missing) useStore.getState().addInfo(meta.id, 'Prijašnji razgovor nije pronađen, pa je započet novi.', 'info')
+  if (missing) useStore.getState().addInfo(meta.id, t('Prijašnji razgovor nije pronađen, pa je započet novi.'), 'info')
   if (opts.resume) {
     try {
       const history = await window.mymux.getHistory(opts.resume, opts.cwd)
       useStore.getState().loadHistory(meta.id, history)
       void loadSubagents(meta.id, opts.resume, opts.cwd)
     } catch (e) {
-      useStore.getState().addInfo(meta.id, `Povijest nije učitana: ${errText(e)}`, 'error')
+      useStore.getState().addInfo(meta.id, t('Povijest nije učitana: {error}', { error: errText(e) }), 'error')
     }
   }
   return meta
@@ -59,7 +66,7 @@ async function applyWorkspace(saved: SavedWorkspace) {
   await Promise.all(saved.sessions.map(async (s) => {
     try {
       const meta = await openSession(null, {
-        cwd: s.cwd, resume: s.sdkSessionId, permissionMode: s.permissionMode, model: s.model, effort: s.effort,
+        cwd: s.cwd, resume: s.sdkSessionId, permissionMode: s.permissionMode, model: s.model, effort: s.effort, lazy: true,
         title: s.sdkSessionId ? s.title : undefined,
       }, s.browserOpen)
       idOf.set(s.key, meta.id)
@@ -68,7 +75,7 @@ async function applyWorkspace(saved: SavedWorkspace) {
     }
   }))
   const r = restoreGroups(saved, idOf)
-  useStore.getState().hydrate(r.groups, r.activeGroup, r.order)
+  useStore.getState().hydrate(r.groups, r.activeGroup, r.order, r.homes)
 }
 
 const LAYOUTS_KEY = 'mymux.layouts'
@@ -139,7 +146,7 @@ export async function branchBefore(
 ): Promise<SessionMeta> {
   const st = useStore.getState()
   const meta = st.sessions[sessionId]?.meta
-  if (!meta) throw new Error('Sesija više nije otvorena')
+  if (!meta) throw new Error(t('Sesija više nije otvorena'))
   const { sdkSessionId } = await window.mymux.fork(sessionId, { beforeUuid: prompt.uuid, beforeText: prompt.text, title: meta.title })
   const opts: CreateSessionOptions = {
     cwd: meta.cwd, resume: sdkSessionId ?? undefined, permissionMode: meta.permissionMode, model: meta.model, effort: meta.effort,
@@ -157,8 +164,8 @@ export async function forkToSplit(sessionId: string, paneId: string): Promise<vo
   const st = useStore.getState()
   const meta = st.sessions[sessionId]?.meta
   if (!meta) return
-  const { sdkSessionId } = await window.mymux.fork(sessionId, { title: `${meta.title} (kopija)` })
-  if (!sdkSessionId) throw new Error('Razgovor još nema poruka koje bi se kopirale')
+  const { sdkSessionId } = await window.mymux.fork(sessionId, { title: t('{title} (kopija)', { title: meta.title }) })
+  if (!sdkSessionId) throw new Error(t('Razgovor još nema poruka koje bi se kopirale'))
   await openSession(st.splitPane(paneId, 'horizontal'), {
     cwd: meta.cwd, resume: sdkSessionId, permissionMode: meta.permissionMode, model: meta.model, effort: meta.effort,
   })
@@ -218,7 +225,7 @@ export function sendQuickAsk(sessionId: string, context: string, quickId: string
   if (!ask || !session) return
   if (session.meta.ended) return st.appendDraft(sessionId, `${context}${ask.text}`)
   window.mymux.send(sessionId, `${context}${ask.text}`, images)
-    .catch((e) => st.addInfo(sessionId, `Poruka nije poslana: ${errText(e)}`, 'error'))
+    .catch((e) => st.addInfo(sessionId, t('Poruka nije poslana: {error}', { error: errText(e) }), 'error'))
 }
 
 /** How an element referenced in the browser panel reads in a message. */
@@ -226,9 +233,9 @@ export function elementContext(el: ElementRef): string {
   const page = el.url ? (el.title && !el.url.includes(el.title) ? `${el.title} (${el.url})` : el.url) : 'browser panel'
   const fence = el.html.includes('```') ? '````' : '```'
   return [
-    `Mislim na ovaj element u browser panelu, stranica ${page}:`,
-    `- selektor: \`${el.selector}\``,
-    ...(el.text ? [`- tekst: "${el.text}"`] : []),
+    t('Mislim na ovaj element u browser panelu, stranica {page}:', { page }),
+    `- ${t('selektor')}: \`${el.selector}\``,
+    ...(el.text ? [`- ${t('tekst')}: "${el.text}"`] : []),
     '',
     `${fence}html`,
     el.html,
@@ -236,6 +243,24 @@ export function elementContext(el: ElementRef): string {
     '',
     '',
   ].join('\n')
+}
+
+/** Dragged from the browser panel's tab strip onto the composer: the tab's number. */
+export const TAB_DRAG_TYPE = 'application/x-mymux-tab'
+
+/** `@tab2` in a message points at the second tab of the browser panel, as numbered in the tab strip. */
+export const TAB_MENTION = /(^|\s)@tab(\d+)\b/g
+
+/** What the `@tabN` mentions of a message refer to, resolved now so later tab changes can't shift them. */
+export function tabContext(text: string, tabs: BrowserTab[], activeTab?: string): string {
+  const nums = [...new Set([...text.matchAll(TAB_MENTION)].map((m) => Number(m[2])))].sort((a, b) => a - b)
+  const lines = nums.flatMap((n) => {
+    const tb = tabs[n - 1]
+    if (!tb) return [`- @tab${n}: ${t('taj tab više ne postoji')}`]
+    return [`- @tab${n} = browser tab id "${tb.id}"${tb.id === activeTab ? ` (${t('trenutno aktivan')})` : ''}: ${tb.title || t('(bez naslova)')} ${tb.url}`]
+  })
+  if (lines.length === 0) return ''
+  return `\n\n${t('Tabovi browser panela koje spominjem (prije čitanja prebaci se na tab s browser_tabs select):')}\n${lines.join('\n')}`
 }
 
 /** The cropped pictures of referenced elements, as message images. */

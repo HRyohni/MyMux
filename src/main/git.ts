@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { basename, dirname, join } from 'node:path'
 import type { GitStatus, GitFile } from '../shared/ipc'
+import { t } from '../shared/i18n'
 
 function git(cwd: string, args: string[]): Promise<string> {
   return new Promise((res, rej) => {
@@ -60,7 +61,7 @@ export async function gitDiff(cwd: string, path: string): Promise<string> {
 
 /** Stages everything and commits it. */
 export async function gitCommit(cwd: string, message: string): Promise<string> {
-  if (!message.trim()) throw new Error('Poruka commita je prazna')
+  if (!message.trim()) throw new Error(t('Poruka commita je prazna'))
   await git(cwd, ['add', '-A'])
   return (await git(cwd, ['commit', '-m', message])).trim().split('\n')[0]
 }
@@ -72,7 +73,7 @@ export async function gitStash(cwd: string): Promise<string> {
 /** Adds a worktree on a new branch in a sibling folder, so a second conversation can work without touching this checkout. */
 export async function gitWorktree(cwd: string, branch: string): Promise<string> {
   const name = branch.trim()
-  if (!/^[\w./-]+$/.test(name)) throw new Error('Ime grane smije sadržavati slova, brojke, točku, crticu i kosu crtu')
+  if (!/^[\w./-]+$/.test(name)) throw new Error(t('Ime grane smije sadržavati slova, brojke, točku, crticu i kosu crtu'))
   const root = (await git(cwd, ['rev-parse', '--show-toplevel'])).trim()
   const target = join(dirname(root), `${basename(root)}-${name.replace(/[/.]/g, '-')}`)
   await git(root, ['worktree', 'add', '-b', name, target])

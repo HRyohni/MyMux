@@ -1,6 +1,7 @@
 // Pure reduction of SDK messages into chat items. No store or DOM access, so it is unit-testable.
 import type { SDKMessage } from '../../shared/ipc'
 import { diffStats } from './diff'
+import { t } from '../../shared/i18n'
 
 export type ToolResult = { text: string; isError: boolean }
 
@@ -35,7 +36,7 @@ export function contentToText(content: unknown): string {
         if (c && typeof c === 'object' && 'type' in c) {
           const b = c as { type: string; text?: string }
           if (b.type === 'text') return b.text ?? ''
-          if (b.type === 'image') return '[slika]'
+          if (b.type === 'image') return t('[slika]')
         }
         return ''
       })
@@ -178,7 +179,7 @@ export function reduce(items: ChatItem[], msg: SDKMessage): ChatItem[] {
       const content = (msg.message as { content: unknown }).content
       // The CLI records an interrupt as a user message; it is a note, not something the user typed.
       if (contentToText(content).trim().startsWith('[Request interrupted by user')) {
-        return [...items, { kind: 'info', id: nid(), level: 'info', text: 'Prekinuto.' }]
+        return [...items, { kind: 'info', id: nid(), level: 'info', text: t('Prekinuto.') }]
       }
       if (typeof content === 'string') {
         if ('isSynthetic' in msg && msg.isSynthetic) return items
@@ -231,8 +232,10 @@ export function reduce(items: ChatItem[], msg: SDKMessage): ChatItem[] {
       if (msg.subtype === 'compact_boundary') {
         const m = msg.compact_metadata
         const k = (n: number) => `${Math.round(n / 1000)}k`
-        const size = m.post_tokens ? `${k(m.pre_tokens)} → ${k(m.post_tokens)} tokena` : `${k(m.pre_tokens)} tokena prije sažimanja`
-        return [...items, { kind: 'info', id: nid(), level: 'info', text: `Kontekst je sažet (${m.trigger === 'auto' ? 'automatski' : '/compact'}): ${size}` }]
+        const size = m.post_tokens
+          ? t('{before} → {after} tokena', { before: k(m.pre_tokens), after: k(m.post_tokens) })
+          : t('{before} tokena prije sažimanja', { before: k(m.pre_tokens) })
+        return [...items, { kind: 'info', id: nid(), level: 'info', text: t('Kontekst je sažet ({how}): {size}', { how: m.trigger === 'auto' ? t('automatski') : '/compact', size }) }]
       }
       if (msg.subtype === 'local_command_output') {
         return msg.content.trim() ? [...items, { kind: 'info', id: nid(), level: 'info', text: msg.content, markdown: true }] : items
@@ -247,10 +250,10 @@ export function reduce(items: ChatItem[], msg: SDKMessage): ChatItem[] {
         const name = sys.hook_name ?? ''
         // Names like "PreToolUse:Edit" already say which event fired.
         const event = sys.hook_event && !name.includes(sys.hook_event) ? ` (${sys.hook_event})` : ''
-        return [...items, { kind: 'info', id: nid(), level: 'error', text: `Hook ${name}${event} nije uspio${summary ? `: ${summary}${lines.length > 1 ? `\n${detail}` : ''}` : ''}` }]
+        return [...items, { kind: 'info', id: nid(), level: 'error', text: `${t('Hook {name} nije uspio', { name: `${name}${event}` })}${summary ? `: ${summary}${lines.length > 1 ? `\n${detail}` : ''}` : ''}` }]
       }
       if (msg.subtype === 'status' && msg.compact_result === 'failed') {
-        return [...items, { kind: 'info', id: nid(), level: 'error', text: `Sažimanje nije uspjelo: ${msg.compact_error ?? 'nepoznata greška'}` }]
+        return [...items, { kind: 'info', id: nid(), level: 'error', text: t('Sažimanje nije uspjelo: {error}', { error: msg.compact_error ?? t('nepoznata greška') }) }]
       }
       return items
     }
@@ -258,7 +261,7 @@ export function reduce(items: ChatItem[], msg: SDKMessage): ChatItem[] {
     default: {
       // /clear starts a new conversation: the model no longer sees anything above.
       if ((msg as { type: string }).type === 'conversation_reset') {
-        return [{ kind: 'info', id: nid(), level: 'info', text: 'Razgovor je očišćen. Claude više ne vidi prethodne poruke.' }]
+        return [{ kind: 'info', id: nid(), level: 'info', text: t('Razgovor je očišćen. Claude više ne vidi prethodne poruke.') }]
       }
       return items
     }

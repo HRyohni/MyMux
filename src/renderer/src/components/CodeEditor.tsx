@@ -6,10 +6,11 @@ import { EditorView, keymap } from '@codemirror/view'
 import { indentWithTab } from '@codemirror/commands'
 import { HighlightStyle, LanguageDescription, syntaxHighlighting } from '@codemirror/language'
 import { languages } from '@codemirror/language-data'
-import { tags as t } from '@lezer/highlight'
+import { tags } from '@lezer/highlight'
 import { useStore } from '../store'
 import { errText } from '../actions'
 import SelectionBubble from './SelectionBubble'
+import { t } from '../../../shared/i18n'
 
 /** Everything about an open file that must outlive the panel (hidden browser, conversation tucked to the edge). */
 interface OpenDoc {
@@ -26,7 +27,7 @@ const docKey = (sessionId: string, path: string) => `${sessionId}\0${path}`
 export const forgetDoc = (sessionId: string, path: string) => docs.delete(docKey(sessionId, path))
 
 // Colours come from the app's theme variables, so the editor follows dark and light mode by itself.
-const theme = EditorView.theme({
+export const theme = EditorView.theme({
   '&': { height: '100%', color: 'var(--color-fg)', backgroundColor: 'var(--color-bg-code)', fontSize: '12.5px' },
   '&.cm-focused': { outline: 'none' },
   '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.6' },
@@ -52,18 +53,18 @@ const theme = EditorView.theme({
   '.cm-tooltip-autocomplete ul li[aria-selected]': { backgroundColor: 'var(--color-bg-elev2)', color: 'var(--color-fg)' },
 })
 
-const syntax = HighlightStyle.define([
-  { tag: [t.keyword, t.modifier, t.operatorKeyword, t.controlKeyword], color: 'var(--hl-keyword)' },
-  { tag: [t.string, t.special(t.string), t.regexp], color: 'var(--hl-string)' },
-  { tag: [t.number, t.bool, t.null, t.atom], color: 'var(--hl-number)' },
-  { tag: [t.comment, t.meta], color: 'var(--hl-comment)', fontStyle: 'italic' },
-  { tag: [t.function(t.variableName), t.function(t.propertyName), t.heading], color: 'var(--hl-title)' },
-  { tag: [t.typeName, t.className, t.namespace], color: 'var(--hl-type)' },
-  { tag: [t.propertyName, t.attributeName, t.tagName, t.labelName], color: 'var(--hl-attr)' },
-  { tag: t.strong, fontWeight: '600' },
-  { tag: t.emphasis, fontStyle: 'italic' },
-  { tag: t.link, color: 'var(--color-link)', textDecoration: 'underline' },
-  { tag: t.invalid, color: 'var(--color-danger)' },
+export const syntax = HighlightStyle.define([
+  { tag: [tags.keyword, tags.modifier, tags.operatorKeyword, tags.controlKeyword], color: 'var(--hl-keyword)' },
+  { tag: [tags.string, tags.special(tags.string), tags.regexp], color: 'var(--hl-string)' },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: 'var(--hl-number)' },
+  { tag: [tags.comment, tags.meta], color: 'var(--hl-comment)', fontStyle: 'italic' },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName), tags.heading], color: 'var(--hl-title)' },
+  { tag: [tags.typeName, tags.className, tags.namespace], color: 'var(--hl-type)' },
+  { tag: [tags.propertyName, tags.attributeName, tags.tagName, tags.labelName], color: 'var(--hl-attr)' },
+  { tag: tags.strong, fontWeight: '600' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.link, color: 'var(--color-link)', textDecoration: 'underline' },
+  { tag: tags.invalid, color: 'var(--color-danger)' },
 ])
 
 async function openDoc(cwd: string, path: string): Promise<OpenDoc> {
@@ -134,7 +135,7 @@ export default function CodeEditor({ sessionId, cwd, path, visible, onPreview }:
       mark(doc, v.state)
     }).catch((e) => {
       if (errText(e).includes('CONFLICT')) setConflict(true)
-      else setError(`Nije spremljeno: ${errText(e)}`)
+      else setError(t('Nije spremljeno: {error}', { error: errText(e) }))
     })
   }
 
@@ -203,14 +204,14 @@ export default function CodeEditor({ sessionId, cwd, path, visible, onPreview }:
       onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && 'fs'.includes(e.key.toLowerCase())) e.stopPropagation() }}>
       <div className="h-8 shrink-0 flex items-center gap-1 pl-3 pr-1 border-b border-border bg-bg-elev text-[11.5px] text-fg-faint min-w-0">
         <span className="flex-1 truncate font-mono" title={path}>{path}</span>
-        <button className={btn} onClick={onPreview} title="Prikaži datoteku u browseru (Markdown, HTML, tablice…)"><ExternalLink size={12} /> Prikaz</button>
-        <button className={btn} disabled={!dirty} onClick={() => save()} title="Spremi (Ctrl+S)"><Save size={12} /> Spremi</button>
+        <button className={btn} onClick={onPreview} title={t('Prikaži datoteku u browseru (Markdown, HTML, tablice…)')}><ExternalLink size={12} /> {t('Prikaz')}</button>
+        <button className={btn} disabled={!dirty} onClick={() => save()} title={t('Spremi (Ctrl+S)')}><Save size={12} /> {t('Spremi')}</button>
       </div>
       {conflict && (
         <div className="shrink-0 flex items-center gap-2 pl-3 pr-1 h-8 border-b border-border bg-accent-soft/40 text-[12px]">
-          <span className="flex-1 truncate">Datoteka je promijenjena na disku.</span>
-          <button className={btn} onClick={() => void reload()}><RefreshCw size={12} /> Učitaj s diska</button>
-          <button className={btn} onClick={() => save(true)}><Save size={12} /> Prepiši mojom verzijom</button>
+          <span className="flex-1 truncate">{t('Datoteka je promijenjena na disku.')}</span>
+          <button className={btn} onClick={() => void reload()}><RefreshCw size={12} /> {t('Učitaj s diska')}</button>
+          <button className={btn} onClick={() => save(true)}><Save size={12} /> {t('Prepiši mojom verzijom')}</button>
         </div>
       )}
       {error && <div className="shrink-0 px-3 py-1.5 border-b border-border text-[12px] text-danger">{error}</div>}

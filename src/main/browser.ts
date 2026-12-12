@@ -3,6 +3,7 @@ import { chromium, type Browser, type Page } from 'playwright-core'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { BrowserState, BrowserShortcut, FindResult, Rect } from '../shared/ipc'
 import { toViewableUrl } from './documents'
+import { t } from '../shared/i18n'
 
 interface Tab { id: string; view: WebContentsView; page: Page | null }
 
@@ -91,9 +92,44 @@ export class SessionBrowser {
       else if (ctrl && key === '0') { e.preventDefault(); this.setZoom(1) }
       else if (key === 'f12') { e.preventDefault(); this.devTools() }
     })
+    this.watchPdfSelection(wc)
     void wc.loadURL(url ? this.normalize(url) : this.blankUrl(id)).catch(() => {})
     this.selectTab(id)
     return id
+  }
+
+  /**
+   * Chromium's PDF viewer keeps its text selection inside the plugin, where the page preload can't see it.
+   * After each mouse-up we ask the viewer's frame for the selected text and hand it to the preload's bubble.
+   */
+  private watchPdfSelection(wc: WebContents) {
+    let seq = 0
+    wc.on('input-event', (_e, input) => {
+      const t = input.type
+      if (t === 'mouseWheel' || t === 'gestureScrollBegin') { if (this.pdfFrame(wc)) wc.send('page:pdfSelection', '', 0, 0); return }
+      const selectAll = t === 'keyUp' && (input as Electron.KeyboardInputEvent).keyCode?.toLowerCase() === 'a'
+      if (t !== 'mouseUp' && !selectAll) return
+      const mouse = input as Electron.MouseInputEvent
+      if (t === 'mouseUp' && mouse.button && mouse.button !== 'left') return
+      const frame = this.pdfFrame(wc)
+      if (!frame) return
+      const n = ++seq
+      const zoom = wc.getZoomFactor() || 1
+      const x = t === 'mouseUp' ? mouse.x / zoom : -1
+      const y = t === 'mouseUp' ? mouse.y / zoom : -1
+      setTimeout(() => {
+        frame.executeJavaScript(
+          "import('./pdf_viewer_wrapper.js').then((m) => m.PluginController.getInstance().getSelectedText()).then((r) => (r && r.selectedText) || '')",
+        ).then((text: unknown) => {
+          if (n === seq && !wc.isDestroyed()) wc.send('page:pdfSelection', typeof text === 'string' ? text : '', x, y)
+        }).catch(() => {})
+      }, 30)
+    })
+  }
+
+  private pdfFrame(wc: WebContents) {
+    if (wc.isDestroyed()) return undefined
+    return wc.mainFrame.framesInSubtree.find((f) => f.url.startsWith('chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/'))
   }
 
   selectTab(id: string) {
@@ -265,7 +301,7 @@ export class SessionBrowser {
       }
       await new Promise((r) => setTimeout(r, 150))
     }
-    throw new Error('Playwright nije pronašao stranicu browser panela')
+    throw new Error(t('Playwright nije pronašao stranicu browser panela'))
   }
 
   async waitSettled(ms = 1500) {

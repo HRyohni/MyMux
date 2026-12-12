@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ChevronRight, File as FileIcon, Folder } from 'lucide-react'
 import type { DirEntry } from '../../../shared/ipc'
+import { t } from '../../../shared/i18n'
 
 function Dir({ cwd, rel, depth, onOpen }: { cwd: string; rel: string; depth: number; onOpen(path: string): void }) {
   const [entries, setEntries] = useState<DirEntry[] | null>(null)
@@ -14,9 +15,9 @@ function Dir({ cwd, rel, depth, onOpen }: { cwd: string; rel: string; depth: num
   }, [cwd, rel])
 
   const pad = { paddingLeft: 8 + depth * 12 }
-  if (error) return <div style={pad} className="py-0.5 text-[11.5px] text-danger">ne može se pročitati</div>
+  if (error) return <div style={pad} className="py-0.5 text-[11.5px] text-danger">{t('ne može se pročitati')}</div>
   if (!entries) return <div style={pad} className="py-0.5 text-[11.5px] text-fg-faint">…</div>
-  if (entries.length === 0) return <div style={pad} className="py-0.5 text-[11.5px] text-fg-faint">(prazno)</div>
+  if (entries.length === 0) return <div style={pad} className="py-0.5 text-[11.5px] text-fg-faint">{t('(prazno)')}</div>
 
   return (
     <>

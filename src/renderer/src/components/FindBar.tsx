@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronUp, ChevronDown, X, Search } from 'lucide-react'
+import { t } from '../../../shared/i18n'
 
 const ALL = 'mymux-find'
 const CURRENT = 'mymux-find-current'
@@ -85,16 +86,16 @@ export default function FindBar({ container, version, onClose }: {
           if (e.key === 'Enter') { e.preventDefault(); step(e.shiftKey ? -1 : 1) }
           if (e.key === 'Escape') { e.preventDefault(); onClose() }
         }}
-        placeholder="Pretraži razgovor…"
+        placeholder={t('Pretraži razgovor…')}
         spellCheck={false}
         className="flex-1 min-w-0 bg-transparent outline-none text-[13px] placeholder:text-fg-faint"
       />
       <span className="text-[11.5px] text-fg-faint tabular-nums shrink-0">
-        {query ? (ranges.length ? `${Math.min(index, ranges.length - 1) + 1} / ${ranges.length}` : 'nema rezultata') : ''}
+        {query ? (ranges.length ? `${Math.min(index, ranges.length - 1) + 1} / ${ranges.length}` : t('nema rezultata')) : ''}
       </span>
-      <button className={btn} disabled={!ranges.length} onClick={() => step(-1)} title="Prethodni (Shift+Enter)"><ChevronUp size={14} /></button>
-      <button className={btn} disabled={!ranges.length} onClick={() => step(1)} title="Sljedeći (Enter)"><ChevronDown size={14} /></button>
-      <button className={btn} onClick={onClose} title="Zatvori (Esc)"><X size={14} /></button>
+      <button className={btn} disabled={!ranges.length} onClick={() => step(-1)} title={t('Prethodni (Shift+Enter)')}><ChevronUp size={14} /></button>
+      <button className={btn} disabled={!ranges.length} onClick={() => step(1)} title={t('Sljedeći (Enter)')}><ChevronDown size={14} /></button>
+      <button className={btn} onClick={onClose} title={t('Zatvori (Esc)')}><X size={14} /></button>
     </div>
   )
 }

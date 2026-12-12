@@ -22,6 +22,7 @@ import { SessionContext } from './SessionContext'
 import { toMarkdown } from '../export'
 import { savedSizes, saveSizes } from '../sizes'
 import type { BackgroundTask } from '../../../shared/ipc'
+import { t } from '../../../shared/i18n'
 
 /** Agents and shells still running in the background, each with its own stop button. */
 function TaskStrip({ sessionId, tasks }: { sessionId: string; tasks: BackgroundTask[] }) {
@@ -29,14 +30,14 @@ function TaskStrip({ sessionId, tasks }: { sessionId: string; tasks: BackgroundT
   return (
     <div className="shrink-0 px-6 pt-2">
       <div className="max-w-3xl mx-auto rounded-xl border border-border bg-bg-elev text-[12.5px] divide-y divide-border">
-        {tasks.map((t) => (
-          <div key={t.id} className="flex items-center gap-2 pl-3 pr-1.5 py-1 text-fg-muted">
+        {tasks.map((task) => (
+          <div key={task.id} className="flex items-center gap-2 pl-3 pr-1.5 py-1 text-fg-muted">
             <Bot size={13} className="shrink-0 text-accent pulse" />
-            <span className="shrink-0 text-[11px] text-fg-faint">{t.type}</span>
-            <span className="flex-1 truncate" title={t.description}>{t.description}</span>
-            <span className="text-[11px] text-fg-faint shrink-0">u pozadini</span>
-            <button onClick={() => void window.mymux.stopTask(sessionId, t.id).catch((e) => useStore.getState().addInfo(sessionId, `Zadatak nije zaustavljen: ${errText(e)}`, 'error'))}
-              title="Zaustavi ovaj zadatak" className="w-6 h-6 rounded-md flex items-center justify-center hover:text-danger hover:bg-bg-elev2"><Square size={11} fill="currentColor" /></button>
+            <span className="shrink-0 text-[11px] text-fg-faint">{task.type}</span>
+            <span className="flex-1 truncate" title={task.description}>{task.description}</span>
+            <span className="text-[11px] text-fg-faint shrink-0">{t('u pozadini')}</span>
+            <button onClick={() => void window.mymux.stopTask(sessionId, task.id).catch((e) => useStore.getState().addInfo(sessionId, `${t('Zadatak nije zaustavljen')}: ${errText(e)}`, 'error'))}
+              title={t('Zaustavi ovaj zadatak')} className="w-6 h-6 rounded-md flex items-center justify-center hover:text-danger hover:bg-bg-elev2"><Square size={11} fill="currentColor" /></button>
           </div>
         ))}
       </div>
@@ -56,7 +57,7 @@ function TodoStrip({ items }: { items: ChatItem[] }) {
       <div className="max-w-3xl mx-auto rounded-xl border border-border bg-bg-elev text-[12.5px]">
         <button onClick={() => setOpen(!open)} className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-fg-muted hover:text-fg">
           <ListTodo size={14} className="shrink-0" />
-          <span className="shrink-0 tabular-nums">Zadaci {done}/{todos.length}</span>
+          <span className="shrink-0 tabular-nums">{t('Zadaci')} {done}/{todos.length}</span>
           <span className="flex-1 truncate text-fg">{active ? (active.activeForm ?? active.content) : ''}</span>
           <ChevronRight size={13} className={`shrink-0 transition ${open ? 'rotate-90' : ''}`} />
         </button>
@@ -73,9 +74,9 @@ function PromptStrip({ items, onJump }: { items: ChatItem[]; onJump(id: string):
     return undefined
   }, [items])
   if (!last || last.kind !== 'user') return null
-  const text = last.text.trim() || '(slika)'
+  const text = last.text.trim() || t('(slika)')
   return (
-    <button onClick={() => onJump(last.id)} title={`${text}\n\nKlik vodi na poruku`}
+    <button onClick={() => onJump(last.id)} title={`${text}\n\n${t('Klik vodi na poruku')}`}
       className="shrink-0 w-full flex items-center gap-2 px-4 py-1.5 border-b border-border bg-bg-elev text-left text-[12.5px] hover:bg-bg-elev2">
       <MessageSquare size={13} className="shrink-0 text-accent" />
       <span className="truncate min-w-0 text-fg">{text.replace(/\s+/g, ' ')}</span>
@@ -96,13 +97,13 @@ function ChangesModal({ sessionId, items, cwd, onClose }: { sessionId: string; i
   }
   const total = files.reduce((a, f) => ({ added: a.added + f.added, removed: a.removed + f.removed }), { added: 0, removed: 0 })
   return (
-    <Modal title={`Izmijenjene datoteke (${files.length})`} onClose={onClose} width="max-w-2xl">
+    <Modal title={t('Izmijenjene datoteke ({n})', { n: files.length })} onClose={onClose} width="max-w-2xl">
       {files.length === 0
-        ? <div className="p-6 text-[13px] text-fg-faint text-center">Claude u ovom razgovoru još nije mijenjao datoteke.</div>
+        ? <div className="p-6 text-[13px] text-fg-faint text-center">{t('Claude u ovom razgovoru još nije mijenjao datoteke.')}</div>
         : (
           <div className="p-2">
             {files.map((f) => (
-              <button key={f.path} onClick={() => open(f.path)} title={`${f.path}\nKlik otvara datoteku u browser panelu`}
+              <button key={f.path} onClick={() => open(f.path)} title={`${f.path}\n${t('Klik otvara datoteku u browser panelu')}`}
                 className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-left text-[13px] hover:bg-bg-elev2">
                 {f.created ? <FilePlus size={14} className="shrink-0 text-ok" /> : <FilePen size={14} className="shrink-0 text-fg-muted" />}
                 <span className="font-mono text-[12.5px] truncate flex-1">{rel(f.path)}</span>
@@ -111,7 +112,7 @@ function ChangesModal({ sessionId, items, cwd, onClose }: { sessionId: string; i
               </button>
             ))}
             <div className="px-3 pt-2 mt-1 border-t border-border text-[11.5px] text-fg-faint flex">
-              <span className="flex-1">Brojevi su iz Claudeovih Edit/Write poziva u ovom razgovoru, ne iz gita.</span>
+              <span className="flex-1">{t('Brojevi su iz Claudeovih Edit/Write poziva u ovom razgovoru, ne iz gita.')}</span>
               <span className="font-mono"><span className="text-ok">+{total.added}</span> <span className="text-danger">−{total.removed}</span></span>
             </div>
           </div>
@@ -168,23 +169,23 @@ export default function Chat({ sessionId, paneId }: { sessionId: string; paneId:
     const enable = !meta.remoteUrl
     window.mymux.setRemoteControl(sessionId, enable)
       .then((url) => {
-        if (!url) return addInfo(sessionId, 'Remote Control isključen')
+        if (!url) return addInfo(sessionId, t('Remote Control isključen'))
         void navigator.clipboard.writeText(url).catch(() => {})
-        addInfo(sessionId, `Remote Control uključen, poveznica je kopirana: ${url}`)
+        addInfo(sessionId, t('Remote Control uključen, poveznica je kopirana: {url}', { url }))
       })
-      .catch((e) => addInfo(sessionId, `Remote Control nije ${enable ? 'uključen' : 'isključen'}: ${errText(e)}`, 'error'))
+      .catch((e) => addInfo(sessionId, `${enable ? t('Remote Control nije uključen') : t('Remote Control nije isključen')}: ${errText(e)}`, 'error'))
   }
-  const fork = () => { forkToSplit(sessionId, paneId).catch((e) => addInfo(sessionId, `Kopija razgovora nije napravljena: ${errText(e)}`, 'error')) }
+  const fork = () => { forkToSplit(sessionId, paneId).catch((e) => addInfo(sessionId, `${t('Kopija razgovora nije napravljena')}: ${errText(e)}`, 'error')) }
   const exportChat = () => {
-    const name = `${meta.title.replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 60) || 'razgovor'}.md`
+    const name = `${meta.title.replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 60) || t('razgovor')}.md`
     window.mymux.saveExport(name, toMarkdown(items, meta))
-      .then((path) => { if (path) addInfo(sessionId, `Razgovor je spremljen u ${path}`) })
-      .catch((e) => addInfo(sessionId, `Izvoz nije uspio: ${errText(e)}`, 'error'))
+      .then((path) => { if (path) addInfo(sessionId, t('Razgovor je spremljen u {path}', { path })) })
+      .catch((e) => addInfo(sessionId, `${t('Izvoz nije uspio')}: ${errText(e)}`, 'error'))
   }
   const commitRename = () => {
-    const t = renaming?.trim()
+    const name = renaming?.trim()
     setRenaming(null)
-    if (t && t !== meta.title) window.mymux.renameSession(sessionId, t).catch((e) => addInfo(sessionId, `Preimenovanje nije uspjelo: ${errText(e)}`, 'error'))
+    if (name && name !== meta.title) window.mymux.renameSession(sessionId, name).catch((e) => addInfo(sessionId, `${t('Preimenovanje nije uspjelo')}: ${errText(e)}`, 'error'))
   }
 
   const iconBtn = 'w-7 h-7 rounded-md flex items-center justify-center text-fg-muted hover:text-fg hover:bg-bg-elev2 disabled:opacity-40'
@@ -198,30 +199,30 @@ export default function Chat({ sessionId, paneId }: { sessionId: string; paneId:
             onKeyDown={(e) => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') setRenaming(null) }}
             className="no-drag h-7 w-64 max-w-[40%] px-2 rounded-md bg-bg border border-accent text-[12.5px] text-fg outline-none" />
         ) : (
-          <span onDoubleClick={() => setRenaming(meta.title)} title="Dvoklik za preimenovanje" className="no-drag truncate text-fg max-w-[35%]">{meta.title}</span>
+          <span onDoubleClick={() => setRenaming(meta.title)} title={t('Dvoklik za preimenovanje')} className="no-drag truncate text-fg max-w-[35%]">{t(meta.title)}</span>
         )}
         <span className="flex items-center gap-1 truncate min-w-0" title={meta.cwd}><Folder size={12} className="shrink-0" /> <span className="font-mono truncate">{meta.cwd}</span></span>
         <div className="ml-auto no-drag flex items-center gap-1 shrink-0" style={{ paddingRight: controlsInset + 4 }}>
           {changed > 0 && (
-            <button onClick={() => setChangesOpen(true)} title="Datoteke izmijenjene u ovom razgovoru"
+            <button onClick={() => setChangesOpen(true)} title={t('Datoteke izmijenjene u ovom razgovoru')}
               className="h-7 px-2 rounded-md flex items-center gap-1.5 text-fg-muted hover:text-fg hover:bg-bg-elev2 text-[12px]">
               <FileDiff size={14} /> {changed}
             </button>
           )}
-          <button onClick={() => setFindOpen(sessionId, !session.findOpen)} title="Pretraži razgovor (Ctrl+F)"
+          <button onClick={() => setFindOpen(sessionId, !session.findOpen)} title={t('Pretraži razgovor (Ctrl+F)')}
             className={`${iconBtn} ${session.findOpen ? 'text-accent' : ''}`}><Search size={15} /></button>
-          <button onClick={() => setGitOpen(true)} title="Git: stvarne izmjene, commit, stash, worktree" className={iconBtn}><GitBranch size={15} /></button>
-          <button onClick={exportChat} disabled={items.length === 0} title="Izvezi razgovor (Markdown ili HTML)" className={iconBtn}><Download size={15} /></button>
-          <button onClick={fork} disabled={!meta.sdkSessionId || meta.running} title="Kopiraj razgovor u novi panel (fork)" className={iconBtn}><GitFork size={15} /></button>
+          <button onClick={() => setGitOpen(true)} title={t('Git: stvarne izmjene, commit, stash, worktree')} className={iconBtn}><GitBranch size={15} /></button>
+          <button onClick={exportChat} disabled={items.length === 0} title={t('Izvezi razgovor (Markdown ili HTML)')} className={iconBtn}><Download size={15} /></button>
+          <button onClick={fork} disabled={!meta.sdkSessionId || meta.running} title={t('Kopiraj razgovor u novi panel (fork)')} className={iconBtn}><GitFork size={15} /></button>
           <button onClick={toggleRemote} disabled={meta.ended}
-            title={meta.remoteUrl ? `Remote Control uključen: ${meta.remoteUrl}\nKlik za isključivanje` : 'Remote Control: nastavi razgovor s claude.ai ili mobitela'}
+            title={meta.remoteUrl ? t('Remote Control uključen: {url}\nKlik za isključivanje', { url: meta.remoteUrl }) : t('Remote Control: nastavi razgovor s claude.ai ili mobitela')}
             className={`${iconBtn} ${meta.remoteUrl ? 'text-accent' : ''}`}><Smartphone size={15} /></button>
-          <button onClick={() => setBrowserOpen(sessionId, !browserOpen)} title="Browser panel (Ctrl+B)"
+          <button onClick={() => setBrowserOpen(sessionId, !browserOpen)} title={t('Browser panel (Ctrl+B)')}
             className={`${iconBtn} ${browserOpen ? 'text-accent' : ''}`}><PanelRight size={15} /></button>
-          <button onClick={() => splitPane(paneId, 'horizontal')} title="Podijeli desno (Ctrl+\)" className={iconBtn}><Columns2 size={15} /></button>
-          <button onClick={() => splitPane(paneId, 'vertical')} title="Podijeli dolje (Ctrl+Shift+\)" className={iconBtn}><Rows2 size={15} /></button>
-          {multi && <button onClick={() => tuckPane(paneId)} title="Povuci u rub, razgovor nastavlja raditi (Ctrl+Shift+H)" className={iconBtn}><ArrowRightToLine size={15} /></button>}
-          {multi && <button onClick={() => closePane(paneId)} title="Zatvori panel (Ctrl+W)" className={iconBtn}><X size={15} /></button>}
+          <button onClick={() => splitPane(paneId, 'horizontal')} title={t('Podijeli desno (Ctrl+\\)')} className={iconBtn}><Columns2 size={15} /></button>
+          <button onClick={() => splitPane(paneId, 'vertical')} title={t('Podijeli dolje (Ctrl+Shift+\\)')} className={iconBtn}><Rows2 size={15} /></button>
+          {multi && <button onClick={() => tuckPane(paneId)} title={t('Povuci u rub, razgovor nastavlja raditi (Ctrl+Shift+H)')} className={iconBtn}><ArrowRightToLine size={15} /></button>}
+          {multi && <button onClick={() => closePane(paneId)} title={t('Zatvori panel (Ctrl+W)')} className={iconBtn}><X size={15} /></button>}
         </div>
       </header>
 
@@ -234,7 +235,7 @@ export default function Chat({ sessionId, paneId }: { sessionId: string; paneId:
             <div className="max-w-3xl mx-auto px-6 py-6 space-y-5">
               {items.length === 0 && (
                 <div className="text-center text-fg-faint py-24 fade-in">
-                  <div className="text-lg text-fg-muted">Što radimo danas?</div>
+                  <div className="text-lg text-fg-muted">{t('Što radimo danas?')}</div>
                   <div className="text-xs mt-2 font-mono">{meta.cwd}</div>
                 </div>
               )}
@@ -245,7 +246,7 @@ export default function Chat({ sessionId, paneId }: { sessionId: string; paneId:
               {session.elicitations.map((e) => <ElicitationCard key={e.requestId} req={e} />)}
               {meta.running && items[items.length - 1]?.kind === 'user' && (
                 <div className="flex items-center gap-2 text-fg-faint text-[13px] pl-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-fg-muted pulse" /> Claude razmišlja…
+                  <span className="w-1.5 h-1.5 rounded-full bg-fg-muted pulse" /> {t('Claude razmišlja…')}
                 </div>
               )}
             </div>

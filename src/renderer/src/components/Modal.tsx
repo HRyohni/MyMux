@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { X } from 'lucide-react'
 import { useStore } from '../store'
+import { t } from '../../../shared/i18n'
 
 /**
  * Centered dialog. While it is open the embedded browser views are hidden, because they are
@@ -29,7 +30,7 @@ export default function Modal({ title, onClose, children, width = 'max-w-xl' }: 
       >
         <div className="shrink-0 flex items-center gap-2 px-4 h-11 border-b border-border">
           <span className="text-[13.5px] font-semibold flex-1 truncate">{title}</span>
-          <button onClick={onClose} title="Zatvori (Esc)" className="w-7 h-7 rounded-md flex items-center justify-center text-fg-muted hover:text-fg hover:bg-bg-elev2">
+          <button onClick={onClose} title={t('Zatvori (Esc)')} className="w-7 h-7 rounded-md flex items-center justify-center text-fg-muted hover:text-fg hover:bg-bg-elev2">
             <X size={15} />
           </button>
         </div>

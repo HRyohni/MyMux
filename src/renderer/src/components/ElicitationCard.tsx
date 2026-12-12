@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Plug, ExternalLink } from 'lucide-react'
 import { useStore } from '../store'
 import type { ElicitationRequest, ElicitationAnswer, ElicitationValue } from '../../../shared/ipc'
+import { t } from '../../../shared/i18n'
 
 interface Field {
   key: string
@@ -58,7 +59,7 @@ export default function ElicitationCard({ req }: { req: ElicitationRequest }) {
   return (
     <div className="ml-10 rounded-xl border border-accent/40 bg-accent-soft/20 p-3.5 fade-in space-y-3">
       <div className="flex items-center gap-2 text-accent text-[13px] font-medium">
-        <Plug size={16} /> MCP server <span className="font-mono">{req.serverName}</span> traži unos
+        <Plug size={16} /> {t('MCP server')} <span className="font-mono">{req.serverName}</span> {t('traži unos')}
       </div>
       <div className="text-[13.5px] whitespace-pre-wrap">{req.message}</div>
       {req.mode === 'url' && req.url && (
@@ -74,7 +75,7 @@ export default function ElicitationCard({ req }: { req: ElicitationRequest }) {
             <input type="checkbox" checked={values[f.key] === true} onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.checked }))} className="accent-accent mt-1.5 w-4 h-4 block" />
           ) : f.type === 'enum' ? (
             <select value={String(values[f.key] ?? '')} onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))} className={`${input} mt-1`}>
-              <option value="">Odaberi…</option>
+              <option value="">{t('Odaberi…')}</option>
               {f.options?.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
           ) : (
@@ -85,9 +86,9 @@ export default function ElicitationCard({ req }: { req: ElicitationRequest }) {
       ))}
       <div className="flex flex-wrap gap-2">
         {req.mode === 'url'
-          ? <button onClick={() => answer({ action: 'accept' })} className={primary}>Gotovo, nastavi</button>
-          : <button onClick={submit} disabled={missing} className={primary}>Pošalji</button>}
-        <button onClick={() => answer({ action: 'decline' })} className={`${secondary} text-fg-muted`}>Odbij</button>
+          ? <button onClick={() => answer({ action: 'accept' })} className={primary}>{t('Gotovo, nastavi')}</button>
+          : <button onClick={submit} disabled={missing} className={primary}>{t('Pošalji')}</button>}
+        <button onClick={() => answer({ action: 'decline' })} className={`${secondary} text-fg-muted`}>{t('Odbij')}</button>
       </div>
     </div>
   )

@@ -1,6 +1,6 @@
 {
   "name": "mymux",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Chat UI for Claude Code with visible browser panel",
   "main": "out/main/index.js",
   "scripts": {
@@ -23,7 +23,9 @@
   "private": "true",
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.296",
+    "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.1",
+    "@codemirror/lang-markdown": "^6.5.2",
     "@codemirror/language": "^6.13.1",
     "@codemirror/language-data": "^6.5.2",
     "@codemirror/state": "^6.7.6",

@@ -1,12 +1,12 @@
 import { app, BrowserWindow, ipcMain, dialog, shell, Notification, session, Tray, Menu, nativeImage } from 'electron'
-import { join, parse } from 'node:path'
+import { join, parse, dirname } from 'node:path'
 import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { createServer } from 'node:net'
 import { AgentManager } from './agent'
 import { CdpConnection, enableRemoteDebugging, sessionOfWebContents } from './browser'
-import { searchFiles, saveTempFile, readTextFile, writeTextFile, fileMtime } from './files'
+import { searchFiles, saveTempFile, readTextFile, writeTextFile, fileMtime, resolveExisting } from './files'
 import { listLogins, saveLogin, deleteLogin } from './credentials'
 import { initAutoUpdate } from './updater'
 import { gitStatus, gitDiff, gitCommit, gitStash, gitWorktree } from './git'
@@ -17,6 +17,7 @@ import type {
   PermissionAnswer, PermissionMode, Rect, ImageAttachment, CreateSessionOptions, EffortLevel, ForkOptions, DownloadInfo,
   ElicitationAnswer, McpServerSpec, PickedElement,
 } from '../shared/ipc'
+import { setLang, getLang, t } from '../shared/i18n'
 
 app.setName('mymux')
 // The app used to be called aimux: carry its profile (settings, layouts, favourites) over once.
@@ -77,13 +78,13 @@ const agents = new AgentManager({
   onBrowserShortcut: (sessionId, shortcut) => win?.webContents.send('browser:shortcut', sessionId, shortcut),
   onMessage: (sessionId, msg) => {
     win?.webContents.send('agent:message', sessionId, msg)
-    if (msg.type === 'result') notify(sessionId, `${agents.metaOf(sessionId)?.title ?? 'Claude'} · ${msg.is_error ? 'greška' : 'gotovo'}`)
+    if (msg.type === 'result') notify(sessionId, `${title(sessionId)} · ${msg.is_error ? t('greška') : t('gotovo')}`)
   },
   onMeta: (meta) => win?.webContents.send('agent:meta', meta),
   onPermission: (req) => {
     win?.webContents.send('agent:permission', req)
-    const what = req.toolName === 'AskUserQuestion' ? 'ima pitanje' : req.toolName === 'ExitPlanMode' ? 'plan čeka pregled' : `čeka odobrenje (${req.toolName})`
-    notify(req.sessionId, `${agents.metaOf(req.sessionId)?.title ?? 'Claude'} · ${what}`)
+    const what = req.toolName === 'AskUserQuestion' ? t('ima pitanje') : req.toolName === 'ExitPlanMode' ? t('plan čeka pregled') : t('čeka odobrenje ({tool})', { tool: req.toolName })
+    notify(req.sessionId, `${title(req.sessionId)} · ${what}`)
     if (process.env.MYMUX_AUTOANSWER) {
       setTimeout(() => agents.answerPermission(req.requestId, { behavior: process.env.MYMUX_AUTOANSWER === 'deny' ? 'deny' : 'allow' }),
         Number(process.env.MYMUX_AUTOANSWER_DELAY ?? 2500))
@@ -92,11 +93,17 @@ const agents = new AgentManager({
   onPermissionResolved: (sessionId, requestId) => win?.webContents.send('agent:permissionResolved', sessionId, requestId),
   onElicitation: (req) => {
     win?.webContents.send('agent:elicitation', req)
-    notify(req.sessionId, `${agents.metaOf(req.sessionId)?.title ?? 'Claude'} · MCP server ${req.serverName} traži unos`)
+    notify(req.sessionId, `${title(req.sessionId)} · ${t('MCP server {name} traži unos', { name: req.serverName })}`)
   },
   onElicitationResolved: (sessionId, requestId) => win?.webContents.send('agent:elicitationResolved', sessionId, requestId),
   onError: (sessionId, error) => win?.webContents.send('agent:error', sessionId, error),
 }, cdp)
+
+/** A conversation's title for notifications; the untouched default title is shown in the chosen language. */
+function title(sessionId: string): string {
+  const s = agents.metaOf(sessionId)?.title
+  return !s ? 'Claude' : s === 'Novi razgovor' ? t('Novi razgovor') : s
+}
 
 function createWindow() {
   win = new BrowserWindow({
@@ -142,12 +149,17 @@ function createWindow() {
 function installTray() {
   tray = new Tray(nativeImage.createFromPath(join(import.meta.dirname, '../../build/icon.png')).resize({ width: 16, height: 16 }))
   tray.setToolTip('mymux')
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Prikaži mymux', click: () => reveal() },
-    { type: 'separator' },
-    { label: 'Zatvori', click: () => app.quit() },
-  ]))
+  buildTrayMenu()
   tray.on('click', () => reveal())
+}
+
+/** Rebuilt when the language changes, since menu labels are fixed once built. */
+function buildTrayMenu() {
+  tray?.setContextMenu(Menu.buildFromTemplate([
+    { label: t('Prikaži mymux'), click: () => reveal() },
+    { type: 'separator' },
+    { label: t('Zatvori'), click: () => app.quit() },
+  ]))
 }
 
 /** Saves downloads from the browser panels straight to the Downloads folder and reports progress to the panel. */
@@ -250,6 +262,7 @@ ipcMain.handle('logins:save', (_e, name: string, url: string, username: string, 
 ipcMain.handle('logins:delete', (_e, name: string) => deleteLogin(name))
 ipcMain.handle('files:read', (_e, cwd: string, path: string) => readTextFile(cwd, path))
 ipcMain.handle('files:write', (_e, path: string, content: string, expected: number | null) => writeTextFile(path, content, expected))
+ipcMain.handle('files:resolve', (_e, cwd: string, bases: string[], path: string) => resolveExisting(cwd, bases, path))
 ipcMain.handle('files:mtime', (_e, path: string) => fileMtime(path))
 ipcMain.handle('files:saveTemp', (_e, name: string, base64: string) => saveTempFile(name, base64))
 ipcMain.handle('session:interrupt', (_e, id: string) => agents.interrupt(id))
@@ -308,13 +321,20 @@ ipcMain.on('page:element', async (e, el: PickedElement, quickId: unknown) => {
   win?.webContents.focus()
 })
 ipcMain.handle('browser:openPath', async (_e, path: string) => { await shell.openPath(path) })
-ipcMain.handle('browser:showInFolder', (_e, path: string) => shell.showItemInFolder(path))
+// showItemInFolder silently does nothing when the file is gone (moved/deleted after download),
+// so fall back to opening the nearest folder that still exists.
+ipcMain.handle('browser:showInFolder', async (_e, path: string) => {
+  if (existsSync(path)) return shell.showItemInFolder(path)
+  let dir = dirname(path)
+  while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir)
+  await shell.openPath(dir)
+})
 ipcMain.handle('browser:openFile', async (_e, id: string, path?: string) => {
   let file = path
   if (!file && win) {
     const r = await dialog.showOpenDialog(win, {
       properties: ['openFile'],
-      filters: [{ name: 'Dokumenti', extensions: VIEWABLE_EXTENSIONS }, { name: 'Sve', extensions: ['*'] }],
+      filters: [{ name: t('Dokumenti'), extensions: VIEWABLE_EXTENSIONS }, { name: t('Sve'), extensions: ['*'] }],
     })
     if (r.canceled) return
     file = r.filePaths[0]
@@ -330,9 +350,13 @@ ipcMain.handle('os:homeDir', () => homedir())
 ipcMain.handle('window:minimize', () => win?.minimize())
 ipcMain.handle('window:toggleMaximize', () => { if (!win) return; win.isMaximized() ? win.unmaximize() : win.maximize() })
 ipcMain.handle('window:close', () => win?.close())
+ipcMain.handle('window:setLanguage', (_e, lang: unknown) => { setLang(lang); buildTrayMenu() })
+ipcMain.handle('window:relaunch', () => { app.relaunch(); app.quit() })
+// Pages in the browser panel (selection bubble, element picker) ask synchronously while they load.
+ipcMain.on('page:language', (e) => { e.returnValue = getLang() })
 ipcMain.handle('window:isMaximized', () => win?.isMaximized() ?? false)
 ipcMain.handle('window:setActivity', (_e, waiting: number, running: number) => {
-  const parts = [waiting ? `${waiting} čeka tebe` : '', running ? `${running} radi` : ''].filter(Boolean)
+  const parts = [waiting ? t('{n} čeka tebe', { n: waiting }) : '', running ? t('{n} radi', { n: running }) : ''].filter(Boolean)
   tray?.setToolTip(parts.length ? `mymux · ${parts.join(' · ')}` : 'mymux')
   // The taskbar button flashes while something waits and the window is in the background.
   if (win && !win.isFocused()) win.flashFrame(waiting > 0)

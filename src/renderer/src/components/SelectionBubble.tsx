@@ -4,6 +4,7 @@ import { googleIt, quoteSelection, sendQuickAsk } from '../actions'
 import { useStore } from '../store'
 import { useSettings } from '../settings'
 import { HOLD_MS, openPie } from '../../../shared/pie'
+import { t } from '../../../shared/i18n'
 
 /**
  * "Ask mymux" / "Google it" over text selected inside the container (the chat transcript); holding
@@ -98,7 +99,7 @@ export default function SelectionBubble({ sessionId, container, read, quote = qu
   return (
     <div ref={ref} onMouseDown={(e) => e.preventDefault()} style={{ left, top }}
       className="fixed z-50 flex gap-0.5 p-[3px] rounded-[10px] border border-border-strong bg-bg-elev shadow-lg text-[12.5px] font-medium text-fg select-none fade-in">
-      <button className={btn} onMouseDown={press} onClick={() => act((sid, text) => useStore.getState().appendDraft(sid, quote(text)))} title="Drži za brza pitanja"><MessageCircle size={13} className="text-accent" /> Ask mymux</button>
+      <button className={btn} onMouseDown={press} onClick={() => act((sid, text) => useStore.getState().appendDraft(sid, quote(text)))} title={t('Drži za brza pitanja')}><MessageCircle size={13} className="text-accent" /> Ask mymux</button>
       <button className={btn} onClick={() => act(googleIt)}><Search size={13} /> Google it</button>
     </div>
   )

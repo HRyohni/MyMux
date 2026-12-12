@@ -3,9 +3,11 @@ import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
-import { basename, join, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, isAbsolute, join, resolve } from 'node:path'
 import { rankFiles } from '../shared/fuzzy'
 import type { TextFile } from '../shared/ipc'
+import { t } from '../shared/i18n'
 
 const SKIP_DIRS = new Set([
   '.git', 'node_modules', 'dist', 'out', 'build', 'target', '.next', '.venv', 'venv', '__pycache__', '.cache', '.idea', '.vs',
@@ -59,9 +61,9 @@ const MAX_EDITABLE = 2 * 1024 * 1024
 export function readTextFile(cwd: string, path: string): TextFile {
   const abs = resolve(cwd, path)
   const { size, mtimeMs } = statSync(abs)
-  if (size > MAX_EDITABLE) throw new Error('Datoteka je prevelika za editor')
+  if (size > MAX_EDITABLE) throw new Error(t('Datoteka je prevelika za editor'))
   const data = readFileSync(abs)
-  if (data.subarray(0, 8000).includes(0)) throw new Error('Datoteka nije tekstualna')
+  if (data.subarray(0, 8000).includes(0)) throw new Error(t('Datoteka nije tekstualna'))
   return { path: abs, content: data.toString('utf-8'), mtime: mtimeMs }
 }
 
@@ -69,6 +71,16 @@ export function writeTextFile(path: string, content: string, expectedMtime: numb
   if (expectedMtime !== null && fileMtime(path) !== expectedMtime) throw new Error('CONFLICT')
   writeFileSync(path, content, 'utf-8')
   return statSync(path).mtimeMs
+}
+
+/** The first of `bases` (then `cwd`) under which `path` exists, as an absolute path; null when none has it. */
+export function resolveExisting(cwd: string, bases: string[], path: string): { path: string; dir: boolean } | null {
+  const p = path.trim().replace(/^~(?=[\\/])/, homedir())
+  const tries = isAbsolute(p) ? [p] : [...bases, cwd].filter(Boolean).map((b) => resolve(b, p))
+  for (const abs of tries) {
+    try { return { path: abs, dir: statSync(abs).isDirectory() } } catch { /* next */ }
+  }
+  return null
 }
 
 export function fileMtime(path: string): number | null {

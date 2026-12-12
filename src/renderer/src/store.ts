@@ -5,12 +5,13 @@ import type {
 } from '../../shared/ipc'
 import { reduce, nid, withSubagent, type ChatItem } from './reducer'
 import {
-  leaves, mapLayout, removeLeaf, paneOfSession, groupOfSession, serializeWorkspace, tuckOf, untuck, type Group, type Layout,
+  leaves, mapLayout, removeLeaf, paneOfSession, groupOfSession, homeOf, serializeWorkspace, tuckOf, untuck, type Group, type Layout,
 } from './layout'
+import { t } from '../../shared/i18n'
 
 export type { ChatItem, Block, ToolResult, ToolBlock } from './reducer'
 export type { Layout, Group } from './layout'
-export { leaves, paneOfSession, groupOfSession }
+export { leaves, paneOfSession, groupOfSession, homeOf }
 
 export interface SessionState {
   meta: SessionMeta
@@ -38,6 +39,8 @@ interface Store {
   order: string[]
   groups: Group[]
   activeGroup: string
+  /** Session id -> id of the group it belongs to; the sidebar lists only the active group's. */
+  homes: Record<string, string>
   sidebarCollapsed: boolean
   toggleSidebar(): void
   /** Open modal dialogs. The embedded browser views draw above the DOM, so they hide while this is > 0. */
@@ -45,6 +48,9 @@ interface Store {
   pushOverlay(): void
   popOverlay(): void
   settingsOpen: boolean
+  /** The walkthrough, opened again from the settings. */
+  guideOpen: boolean
+  setGuideOpen(open: boolean): void
   setSettingsOpen(open: boolean): void
   overviewOpen: boolean
   setOverviewOpen(open: boolean): void
@@ -57,7 +63,7 @@ interface Store {
   switchGroup(id: string): void
   renameGroup(id: string, name: string): void
   /** Replaces the layout wholesale (workspace restore). */
-  hydrate(groups: Group[], activeGroup: string, order: string[]): void
+  hydrate(groups: Group[], activeGroup: string, order: string[], homes?: Record<string, string>): void
   // sessions
   addSession(meta: SessionMeta, paneId?: string | null, browserOpen?: boolean): void
   removeSession(id: string): void
@@ -153,6 +159,7 @@ export const useStore = create<Store>((set, get) => ({
   order: [],
   groups: [{ id: rootGroup, name: 'Grupa 1', layout: { kind: 'leaf', id: rootPane, sessionId: null }, focusedPane: rootPane }],
   activeGroup: rootGroup,
+  homes: {},
   sidebarCollapsed: (() => { try { return localStorage.getItem('mymux.sidebarCollapsed') === '1' } catch { return false } })(),
 
   toggleSidebar: () => set((s) => {
@@ -165,6 +172,8 @@ export const useStore = create<Store>((set, get) => ({
   pushOverlay: () => set((s) => ({ overlays: s.overlays + 1 })),
   popOverlay: () => set((s) => ({ overlays: Math.max(0, s.overlays - 1) })),
   settingsOpen: false,
+  guideOpen: false,
+  setGuideOpen: (open) => set({ guideOpen: open }),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   overviewOpen: false,
   setOverviewOpen: (open) => set({ overviewOpen: open }),
@@ -174,7 +183,7 @@ export const useStore = create<Store>((set, get) => ({
   addGroup: () => set((s) => {
     const pane = nid()
     const n = s.groups.length + 1
-    const g: Group = { id: nid(), name: `Grupa ${n}`, layout: { kind: 'leaf', id: pane, sessionId: null }, focusedPane: pane }
+    const g: Group = { id: nid(), name: t('Grupa {n}', { n }), layout: { kind: 'leaf', id: pane, sessionId: null }, focusedPane: pane }
     return { groups: [...s.groups, g], activeGroup: g.id }
   }),
 
@@ -185,16 +194,20 @@ export const useStore = create<Store>((set, get) => ({
     }
     const idx = s.groups.findIndex((g) => g.id === id)
     const groups = s.groups.filter((g) => g.id !== id)
-    const activeGroup = s.activeGroup === id ? groups[Math.max(0, idx - 1)].id : s.activeGroup
-    return { groups, activeGroup }
+    const neighbour = groups[Math.max(0, idx - 1)].id
+    const activeGroup = s.activeGroup === id ? neighbour : s.activeGroup
+    // The closed group's conversations stay open; they move to the neighbouring group.
+    const homes = { ...s.homes }
+    for (const sid of Object.keys(s.sessions)) if (homeOf(s, sid) === id) homes[sid] = neighbour
+    return { groups, activeGroup, homes }
   }),
 
   switchGroup: (id) => set((s) => (s.groups.some((g) => g.id === id) && s.activeGroup !== id ? { activeGroup: id } : {})),
 
-  renameGroup: (id, name) => set((s) => updateGroup(s, () => ({ name: name.trim() || 'Grupa' }), id)),
+  renameGroup: (id, name) => set((s) => updateGroup(s, () => ({ name: name.trim() || t('Grupa') }), id)),
 
-  hydrate: (groups, activeGroup, order) => set((s) => ({
-    groups, activeGroup, order: [...order, ...s.order.filter((id) => !order.includes(id))],
+  hydrate: (groups, activeGroup, order, homes = {}) => set((s) => ({
+    groups, activeGroup, order: [...order, ...s.order.filter((id) => !order.includes(id))], homes: { ...s.homes, ...homes },
   })),
 
   addSession: (meta, paneId, browserOpen) => set((s) => {
@@ -203,12 +216,13 @@ export const useStore = create<Store>((set, get) => ({
       order: [meta.id, ...s.order.filter((x) => x !== meta.id)],
     }
     // null: the session is only listed in the sidebar, not shown in a pane.
-    if (paneId === null) return base
+    if (paneId === null) return { ...base, homes: { ...s.homes, [meta.id]: s.activeGroup } }
     const target = paneId ?? selectActiveGroup(s).focusedPane
     const owner = s.groups.find((g) => leaves(g.layout).some((l) => l.id === target))
-    if (!owner) return base
+    if (!owner) return { ...base, homes: { ...s.homes, [meta.id]: s.activeGroup } }
     return {
       ...base,
+      homes: { ...s.homes, [meta.id]: owner.id },
       ...updateGroup(s, (gr) => ({
         layout: mapLayout(gr.layout, (l) => (l.id === target ? { ...l, sessionId: meta.id } : l)),
         focusedPane: target,
@@ -218,8 +232,10 @@ export const useStore = create<Store>((set, get) => ({
 
   removeSession: (id) => set((s) => {
     const { [id]: _gone, ...rest } = s.sessions
+    const { [id]: _home, ...homes } = s.homes
     return {
       sessions: rest,
+      homes,
       order: s.order.filter((x) => x !== id),
       groups: s.groups.map((g) => ({ ...withoutTucked(g, id), layout: mapLayout(g.layout, (l) => (l.sessionId === id ? { ...l, sessionId: null } : l)) })),
     }
@@ -236,6 +252,7 @@ export const useStore = create<Store>((set, get) => ({
       return {
         sessions: { ...s.sessions, [meta.id]: freshSession(meta) },
         order: [meta.id, ...s.order],
+        homes: { ...s.homes, [meta.id]: s.activeGroup },
         ...(place ? updateGroup(s, (gr) => ({ layout: mapLayout(gr.layout, (l) => (l.id === gr.focusedPane ? { ...l, sessionId: meta.id } : l)) })) : {}),
       }
     }
@@ -341,10 +358,13 @@ export const useStore = create<Store>((set, get) => ({
         }
       }
     }
-    return updateGroup(s, (g) => ({
-      layout: mapLayout(g.layout, (l) => (l.id === paneId ? { ...l, sessionId } : l)),
-      focusedPane: paneId,
-    }))
+    return {
+      ...updateGroup(s, (g) => ({
+        layout: mapLayout(g.layout, (l) => (l.id === paneId ? { ...l, sessionId } : l)),
+        focusedPane: paneId,
+      })),
+      ...(sessionId ? { homes: { ...s.homes, [sessionId]: s.activeGroup } } : {}),
+    }
   }),
 
   moveSession: (sessionId, paneId) => set((s) => {
@@ -353,6 +373,7 @@ export const useStore = create<Store>((set, get) => ({
     if (!owner) return {}
     return {
       activeGroup: owner.id,
+      homes: { ...s.homes, [sessionId]: owner.id },
       groups: s.groups.map((g) => ({
         ...withoutTucked(g, sessionId),
         layout: mapLayout(g.layout, (l) => (l.id === paneId ? { ...l, sessionId } : l.sessionId === sessionId ? { ...l, sessionId: null } : l)),
@@ -369,7 +390,10 @@ export const useStore = create<Store>((set, get) => ({
       const pane = paneOfSession(other.layout, sessionId)!
       set({ activeGroup: other.id, ...updateGroup(s, () => ({ focusedPane: pane }), other.id) })
     } else {
-      s.setPaneSession(selectFocusedPane(s), sessionId)
+      // Not on screen: show it in its own group.
+      const home = homeOf(s, sessionId)
+      if (home !== s.activeGroup) set({ activeGroup: home })
+      get().setPaneSession(selectFocusedPane(get()), sessionId)
     }
   },
 

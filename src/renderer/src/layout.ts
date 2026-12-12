@@ -72,6 +72,17 @@ export function groupOfSession(groups: Group[], sessionId: string): Group | null
   return groups.find((g) => paneOfSession(g.layout, sessionId)) ?? null
 }
 
+/**
+ * The group a conversation belongs to (the sidebar lists only the active group's). Its recorded home
+ * if that group still exists, else the group showing or tucking it, else the active group.
+ */
+export function homeOf(s: { groups: Group[]; activeGroup: string; homes: Record<string, string> }, sessionId: string): string {
+  const home = s.homes[sessionId]
+  if (home && s.groups.some((g) => g.id === home)) return home
+  const g = groupOfSession(s.groups, sessionId) ?? s.groups.find((x) => x.tucked?.some((t) => t.sessionId === sessionId))
+  return g?.id ?? s.activeGroup
+}
+
 // ---------------------------------------------------------------------------
 // Saved workspace: what is needed to rebuild groups, splits and open conversations after a restart.
 
@@ -85,6 +96,8 @@ export interface SavedSession {
   model?: string
   effort?: EffortLevel
   browserOpen: boolean
+  /** Id of the group the conversation belongs to. */
+  group?: string
 }
 
 export interface SavedWorkspace {
@@ -100,6 +113,7 @@ interface WorkspaceSource {
   groups: Group[]
   activeGroup: string
   order: string[]
+  homes?: Record<string, string>
   sessions: Record<string, {
     meta: { id: string; sdkSessionId?: string; cwd: string; title: string; permissionMode: PermissionMode; model?: string; effort?: EffortLevel }
     browserOpen: boolean
@@ -115,6 +129,7 @@ export function serializeWorkspace(s: WorkspaceSource): SavedWorkspace {
     sessions: Object.values(s.sessions).map(({ meta, browserOpen }) => ({
       key: meta.id, sdkSessionId: meta.sdkSessionId, cwd: meta.cwd, title: meta.title,
       permissionMode: meta.permissionMode, model: meta.model, effort: meta.effort, browserOpen,
+      group: homeOf({ groups: s.groups, activeGroup: s.activeGroup, homes: s.homes ?? {} }, meta.id),
     })),
   }
 }
@@ -142,7 +157,7 @@ export function parseWorkspace(json: string | null): SavedWorkspace | null {
  * `idOf` maps a saved session key to the id of the reopened session; panes of sessions that could
  * not be reopened become empty.
  */
-export function restoreGroups(w: SavedWorkspace, idOf: Map<string, string>): { groups: Group[]; activeGroup: string; order: string[] } {
+export function restoreGroups(w: SavedWorkspace, idOf: Map<string, string>): { groups: Group[]; activeGroup: string; order: string[]; homes: Record<string, string> } {
   const groups = w.groups.map((g) => {
     const layout = mapLayout(g.layout, (l) => ({ ...l, sessionId: (l.sessionId && idOf.get(l.sessionId)) || null }))
     const ids = leaves(layout).map((l) => l.id)
@@ -152,9 +167,18 @@ export function restoreGroups(w: SavedWorkspace, idOf: Map<string, string>): { g
     })
     return { ...g, layout, tucked, focusedPane: ids.includes(g.focusedPane) ? g.focusedPane : ids[0] }
   })
+  const activeGroup = groups.some((g) => g.id === w.activeGroup) ? w.activeGroup : groups[0].id
+  const homes: Record<string, string> = {}
+  for (const saved of w.sessions) {
+    const id = idOf.get(saved.key)
+    if (!id) continue
+    // Workspaces saved before groups owned conversations have no group: place by pane, else the active group.
+    homes[id] = homeOf({ groups, activeGroup, homes: saved.group ? { [id]: saved.group } : {} }, id)
+  }
   return {
     groups,
-    activeGroup: groups.some((g) => g.id === w.activeGroup) ? w.activeGroup : groups[0].id,
+    activeGroup,
     order: w.order.map((k) => idOf.get(k)).filter((x): x is string => !!x),
+    homes,
   }
 }

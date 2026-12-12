@@ -80,12 +80,17 @@ pub fn collect(st: &Store) -> Vec<InboxItem> {
         if let Some((team, worker, d)) = decision_of(st, &s.meta.id) {
             blocking.push(base(InboxKind::Decision { team, worker, decision: d }));
         }
-        if let Some(is_error) = s.unread.filter(|_| !s.waiting()) {
+        // A worker's finished turns show on the team diagram instead.
+        if let Some(is_error) = s.unread.filter(|_| !s.waiting() && !is_worker(s)) {
             finished.push(base(InboxKind::Finished { is_error }));
         }
     }
     blocking.extend(finished);
     blocking
+}
+
+fn is_worker(s: &super::store::SessionState) -> bool {
+    s.meta.team.as_ref().is_some_and(|r| !r.is_lead())
 }
 
 /// The decision a worker conversation waits for: (team, worker, decision).
@@ -101,7 +106,7 @@ pub fn decision_of(st: &Store, session_id: &str) -> Option<(String, String, mymu
 pub fn count(st: &Store) -> usize {
     st.sessions
         .values()
-        .map(|s| s.pending.len() + s.elicitations.len() + s.logins.len() + usize::from(decision_of(st, &s.meta.id).is_some()) + usize::from(s.unread.is_some() && !s.waiting()))
+        .map(|s| s.pending.len() + s.elicitations.len() + s.logins.len() + usize::from(decision_of(st, &s.meta.id).is_some()) + usize::from(s.unread.is_some() && !s.waiting() && !is_worker(s)))
         .sum()
 }
 

@@ -19,6 +19,8 @@ pub struct NodeBox {
     pub id: String,
     pub x: f64,
     pub y: f64,
+    /// The lead is wider than the workers (it carries the totals and "Zaustavi sve").
+    pub w: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -61,20 +63,21 @@ pub fn layout(team: &Team, width: f64, moved: &BTreeMap<String, (f64, f64)>) -> 
         let used = n as f64 * node_w + (n as f64 - 1.0) * GAP_X;
         (width - used) / 2.0
     };
-    let mut nodes = vec![NodeBox { id: LEAD.into(), x: row_x(1), y: PAD }];
+    let lead_w = (2.0 * node_w + GAP_X).min(width - 2.0 * PAD).min(260.0).max(node_w);
+    let mut nodes = vec![NodeBox { id: LEAD.into(), x: (width - lead_w) / 2.0, y: PAD, w: lead_w }];
     let mut y = PAD + NODE_H + GAP_Y;
     for ws in layers.values() {
         for row in ws.chunks(per_row) {
             let x0 = row_x(row.len());
             for (i, w) in row.iter().enumerate() {
-                nodes.push(NodeBox { id: w.id.clone(), x: x0 + i as f64 * (node_w + GAP_X), y });
+                nodes.push(NodeBox { id: w.id.clone(), x: x0 + i as f64 * (node_w + GAP_X), y, w: node_w });
             }
             y += NODE_H + GAP_Y;
         }
     }
     for n in &mut nodes {
         if let Some((x, y)) = moved.get(&n.id) {
-            n.x = x.clamp(0.0, (width - node_w).max(0.0));
+            n.x = x.clamp(0.0, (width - n.w).max(0.0));
             n.y = y.max(0.0);
         }
     }
@@ -108,8 +111,8 @@ pub fn edges(team: &Team) -> Vec<Edge> {
 /// SVG path of an edge: from the bottom middle of one node to the top middle of the other.
 pub fn edge_path(d: &Diagram, e: &Edge) -> Option<String> {
     let (a, b) = (d.get(&e.from)?, d.get(&e.to)?);
-    let (x1, y1) = (a.x + d.node_w / 2.0, a.y + NODE_H);
-    let (x2, y2) = (b.x + d.node_w / 2.0, b.y);
+    let (x1, y1) = (a.x + a.w / 2.0, a.y + NODE_H);
+    let (x2, y2) = (b.x + b.w / 2.0, b.y);
     let bend = ((y2 - y1).abs() / 2.0).max(18.0);
     Some(format!("M {x1:.1} {y1:.1} C {x1:.1} {:.1}, {x2:.1} {:.1}, {x2:.1} {y2:.1}", y1 + bend, y2 - bend))
 }
@@ -234,12 +237,16 @@ pub fn worker_timeline(w: &Worker, calls: &[(String, serde_json::Value)]) -> Vec
     };
     for (name, input) in calls {
         if name.ends_with("__report_status") {
-            flush(&mut run, &mut out);
             let step = norm(input["step"].as_str().unwrap_or_default());
-            // The reports up to the one this call made (the others were set by the app: start, a decision).
-            if let Some(j) = w.history[k..].iter().position(|e| e.step == step) {
-                out.extend(w.history[k..=k + j].iter().map(status));
-                k += j + 1;
+            // Entries the app set before this report (start, a decision) came before the tools since the last one.
+            match w.history[k..].iter().position(|e| e.step == step) {
+                Some(j) => {
+                    out.extend(w.history[k..k + j].iter().map(status));
+                    flush(&mut run, &mut out);
+                    out.push(status(&w.history[k + j]));
+                    k += j + 1;
+                }
+                None => flush(&mut run, &mut out),
             }
         } else {
             run.push((name.clone(), input.clone()));
@@ -265,7 +272,10 @@ pub fn lead_timeline(team: &Team, calls: &[(String, serde_json::Value)]) -> Vec<
             let mut text = f.text.clone();
             if f.kind == FeedKind::Spawned {
                 if let Some(reason) = team.workers.iter().find(|w| f.text.contains(&w.name)).and_then(|w| why.get(&w.name)) {
-                    let r: String = reason.chars().take(90).collect();
+                    let mut r: String = reason.chars().take(90).collect();
+                    if reason.chars().count() > 90 {
+                        r.push('…');
+                    }
                     text = format!("{text} — {r}");
                 }
             }
@@ -314,7 +324,7 @@ mod tests {
     }
 
     fn overlaps(d: &Diagram) -> bool {
-        d.nodes.iter().enumerate().any(|(i, a)| d.nodes[i + 1..].iter().any(|b| a.x < b.x + d.node_w && b.x < a.x + d.node_w && a.y < b.y + NODE_H && b.y < a.y + NODE_H))
+        d.nodes.iter().enumerate().any(|(i, a)| d.nodes[i + 1..].iter().any(|b| a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + NODE_H && b.y < a.y + NODE_H))
     }
 
     #[test]
@@ -335,7 +345,7 @@ mod tests {
         for width in [220.0, 360.0, 520.0, 900.0] {
             let d = layout(&team(5, false), width, &BTreeMap::new());
             assert!(!overlaps(&d), "{width}");
-            assert!(d.nodes.iter().all(|n| n.x >= 0.0 && n.x + d.node_w <= width + 0.01), "{width}");
+            assert!(d.nodes.iter().all(|n| n.x >= 0.0 && n.x + n.w <= width + 0.01), "{width}");
             let rows: BTreeSet<i64> = d.nodes.iter().filter(|n| n.id != LEAD).map(|n| n.y as i64).collect();
             assert!(rows.len() >= 2, "five workers never fit one row ({width})");
         }
@@ -348,7 +358,7 @@ mod tests {
         let moved = BTreeMap::from([("w1".to_string(), (5000.0, 40.0))]);
         let d = layout(&team(2, false), 400.0, &moved);
         let n = d.get("w1").unwrap();
-        assert_eq!((n.x, n.y), (400.0 - d.node_w, 40.0));
+        assert_eq!((n.x, n.y), (400.0 - n.w, 40.0));
     }
 
     #[test]
@@ -372,9 +382,9 @@ mod tests {
         ];
         let edit = |p: &str| ("Edit".to_string(), json!({ "file_path": p }));
         let report = |s: &str| ("mcp__mymux__report_status".to_string(), json!({ "step": s }));
-        let calls = vec![report("čitam"), edit("C:/p/store/a.rs"), edit("C:/p/store/b.rs"), edit("C:/p/ui/c.rs"), ("Bash".into(), json!({ "command": "ls" })), report("kraj")];
+        let calls = vec![("Glob".to_string(), json!({})), report("čitam"), edit("C:/p/store/a.rs"), edit("C:/p/store/b.rs"), edit("C:/p/ui/c.rs"), ("Bash".into(), json!({ "command": "ls" })), report("kraj")];
         let lines: Vec<String> = worker_timeline(&w, &calls).into_iter().map(|l| l.text).collect();
-        assert_eq!(lines, ["započinje", "čitam · 10%", "2× Edit u store/", "Edit u ui/", "Bash", "kraj"]);
+        assert_eq!(lines, ["započinje", "Glob", "čitam · 10%", "2× Edit u store/", "Edit u ui/", "Bash", "kraj"]);
     }
 
     #[test]

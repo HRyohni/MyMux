@@ -155,6 +155,7 @@ fn TeamView(lead_session: String, full: bool) -> Element {
         let tid = tid.clone();
         move || {
             SEEN.write().insert(tid, now_ms());
+            storage::set_json(SEEN_KEY, &*SEEN.peek());
         }
     });
     use_future({
@@ -162,7 +163,9 @@ fn TeamView(lead_session: String, full: bool) -> Element {
         move || {
             let tid = tid.clone();
             async move {
+                let mut tick = 0u64;
                 loop {
+                    tick += 1;
                     tokio::time::sleep(Duration::from_secs(5)).await;
                     if !dioxus::desktop::window().is_focused() {
                         continue;
@@ -172,6 +175,9 @@ fn TeamView(lead_session: String, full: bool) -> Element {
                         since.set(Some(seen));
                     }
                     SEEN.write().insert(tid.clone(), now_ms());
+                    if tick.is_multiple_of(12) {
+                        storage::set_json(SEEN_KEY, &*SEEN.peek());
+                    }
                 }
             }
         }
@@ -210,7 +216,8 @@ fn TeamView(lead_session: String, full: bool) -> Element {
     };
     rsx! {
         div { class: "flex-1 min-h-0 flex flex-col text-[12px]",
-            div { class: "h-8 shrink-0 flex items-center gap-1 px-2 border-b border-border bg-bg-elev",
+            // Full window: the window's own buttons sit at the top right.
+            div { class: if full { "h-10 shrink-0 flex items-center gap-1 pl-3 pr-[150px] border-b border-border bg-bg-elev" } else { "h-8 shrink-0 flex items-center gap-1 px-2 border-b border-border bg-bg-elev" },
                 Icon { svg: TEAM_ICON, size: 13, class: "text-fg-muted" }
                 button { class: "hover:text-fg text-fg-muted truncate", onclick: move |_| select(&t1, None), {t("Voditelj")} }
                 if let Some(c) = crumb.filter(|_| selected.as_deref() != Some(LEAD)) {
@@ -342,7 +349,7 @@ fn DiagramView(team: Team, width: f64, changed: Vec<String>, lead_session: Strin
                             let cls = if fwd { "team-edge team-flash" } else if back { "team-edge team-flash team-flash-back" } else if e.dependency { "team-edge team-dep" } else { "team-edge" };
                             let label = e.dependency.then(|| {
                                 let (a, b) = (d.get(&e.from).unwrap(), d.get(&e.to).unwrap());
-                                ((a.x + b.x) / 2.0 + d.node_w / 2.0 + 4.0, (a.y + NODE_H + b.y) / 2.0)
+                                ((a.x + a.w / 2.0 + b.x + b.w / 2.0) / 2.0 + 4.0, (a.y + NODE_H + b.y) / 2.0)
                             });
                             rsx! {
                                 path { key: "{e.from}-{e.to}", d: "{path}", class: cls, fill: "none" }
@@ -360,7 +367,7 @@ fn DiagramView(team: Team, width: f64, changed: Vec<String>, lead_session: Strin
                     let is_sel = selected.as_deref() == Some(id.as_str());
                     let hl = changed.contains(&id);
                     let ring = if is_sel { "ring-2 ring-accent" } else if hl { "ring-2 ring-warn" } else { "" };
-                    let style = format!("left: {:.1}px; top: {:.1}px; width: {:.1}px; height: {NODE_H}px;", n.x, n.y, d.node_w);
+                    let style = format!("left: {:.1}px; top: {:.1}px; width: {:.1}px; height: {NODE_H}px;", n.x, n.y, n.w);
                     let start = {
                         let (id, x, y) = (id.clone(), n.x, n.y);
                         move |e: MouseEvent| {
@@ -371,7 +378,7 @@ fn DiagramView(team: Team, width: f64, changed: Vec<String>, lead_session: Strin
                     if id == LEAD {
                         let running = lead_meta.as_ref().is_some_and(|m| m.running);
                         rsx! {
-                            div { key: "{id}", class: "absolute rounded-lg border border-border-strong bg-bg-elev2 px-2 py-1.5 cursor-pointer shadow-sm {ring}", style, onmousedown: start,
+                            div { key: "{id}", "data-node": "{id}", class: "absolute rounded-lg border border-border-strong bg-bg-elev2 px-2 py-1.5 cursor-pointer shadow-sm {ring}", style, onmousedown: start,
                                 div { class: "flex items-center gap-1.5 min-w-0",
                                     span { class: if running { "w-2 h-2 rounded-full shrink-0 bg-ok pulse" } else { "w-2 h-2 rounded-full shrink-0 bg-fg-faint" } }
                                     span { class: "truncate font-medium text-fg", "{team.name}" }
@@ -411,7 +418,7 @@ fn DiagramView(team: Team, width: f64, changed: Vec<String>, lead_session: Strin
                         let decision = w.status.decision.clone().filter(|_| w.status.state == WorkState::NeedsDecision);
                         let (team_id, wid) = (team.id.clone(), w.id.clone());
                         rsx! {
-                            div { key: "{id}", class: "absolute rounded-lg border border-border bg-bg-elev px-2 py-1.5 cursor-pointer {ring}", style, onmousedown: start,
+                            div { key: "{id}", "data-node": "{id}", class: "absolute rounded-lg border border-border bg-bg-elev px-2 py-1.5 cursor-pointer {ring}", style, onmousedown: start,
                                 title: "{w.name}: {w.status.step}",
                                 div { class: "flex items-center gap-1.5 min-w-0",
                                     if tn == Tone::Done {
@@ -444,7 +451,7 @@ fn DiagramView(team: Team, width: f64, changed: Vec<String>, lead_session: Strin
                                                         answer_decision(&team_id, &wid, i);
                                                     }
                                                 },
-                                                "{i + 1}. {o}"
+                                                "{o}"
                                             }
                                         }
                                     }

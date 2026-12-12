@@ -11,6 +11,8 @@ use mymux_core::{t, tv};
 pub static UPDATE: GlobalSignal<Status> = Signal::global(updater::status);
 /// Why the hotkey could not be registered (taken by another app), if it could not.
 pub static HOTKEY_ERROR: GlobalSignal<Option<String>> = Signal::global(|| None);
+/// A new hotkey is being recorded: the current one is let go meanwhile, or pressing it would fire it.
+pub static RECORDING: GlobalSignal<bool> = Signal::global(|| false);
 
 const BUTTON: &str = "px-3 py-1.5 rounded-lg border border-border bg-bg text-[12.5px] hover:bg-bg-elev2 disabled:opacity-40";
 
@@ -48,8 +50,17 @@ pub fn SystemSettings() -> Element {
     let status = UPDATE.read().clone();
     let mut recording = use_signal(|| false);
     let mut seen = use_signal(|| KEY_RECORD.peek().as_ref().map_or(0, |k| k.1));
-    use_effect(move || js(format!("__mymux.recording = {}", recording())));
-    use_drop(|| js("__mymux.recording = false"));
+    use_effect(move || {
+        let r = recording();
+        js(format!("__mymux.recording = {r}"));
+        if *RECORDING.peek() != r {
+            *RECORDING.write() = r;
+        }
+    });
+    use_drop(|| {
+        js("__mymux.recording = false");
+        *RECORDING.write() = false;
+    });
     use_effect(move || {
         let Some((ev, seq)) = KEY_RECORD() else { return };
         if seq <= *seen.peek() {

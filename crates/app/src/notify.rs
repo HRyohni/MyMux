@@ -105,10 +105,11 @@ pub fn show(body: &str, click: ToastAction, buttons: Vec<(String, ToastAction)>)
 }
 
 /// Sets the process identity and, in the background, the shortcut and the COM activator.
-/// Release builds only, unless MYMUX_TOAST_IDENTITY is set (to try it from a dev build).
+/// Release builds only, unless MYMUX_TOAST_IDENTITY is set (to try it from a dev build) or COM
+/// started this process to deliver a click (`-Embedding`), which it waits for.
 pub fn init() {
     #[cfg(windows)]
-    if !cfg!(debug_assertions) || std::env::var_os("MYMUX_TOAST_IDENTITY").is_some() {
+    if !cfg!(debug_assertions) || std::env::var_os("MYMUX_TOAST_IDENTITY").is_some() || std::env::args().any(|a| a.eq_ignore_ascii_case("-Embedding")) {
         win::init();
     }
 }
@@ -119,7 +120,7 @@ mod win {
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
-    use windows::core::{implement, Interface, HSTRING, PCWSTR, PWSTR};
+    use windows::core::{implement, Interface, HSTRING, PCWSTR};
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::Foundation::TypedEventHandler;
     use windows::UI::Notifications::{ToastActivatedEventArgs, ToastNotification, ToastNotificationManager};
@@ -131,7 +132,7 @@ mod win {
     use windows::Win32::System::Variant::VT_LPWSTR;
     use windows::Win32::UI::Notifications::{INotificationActivationCallback, INotificationActivationCallback_Impl, NOTIFICATION_USER_INPUT_DATA};
     use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-    use windows::Win32::UI::Shell::{IShellLinkW, SetCurrentProcessExplicitAppUserModelID, ShellLink};
+    use windows::Win32::UI::Shell::{IShellLinkW, SHStrDupW, SetCurrentProcessExplicitAppUserModelID, ShellLink};
     use windows_core::{GUID, IUnknown, Ref, BOOL};
 
     /// CLSID of the toast activator (also in the shortcut and under HKCU\Software\Classes\CLSID).
@@ -243,12 +244,11 @@ mod win {
         }
         link.SetIconLocation(&HSTRING::from(exe.as_os_str()), 0)?;
         let store: IPropertyStore = link.cast()?;
-        // A VT_LPWSTR pointing at our own buffer; SetValue copies it.
-        let mut id: Vec<u16> = AUMID.encode_utf16().chain([0]).collect();
+        // The string must come from the COM allocator (a Rust buffer corrupts the heap at Commit);
+        // it is left to the store, a few bytes once per shortcut write.
+        let id = SHStrDupW(&HSTRING::from(AUMID))?;
         let pv = PROPVARIANT {
-            Anonymous: PROPVARIANT_0 {
-                Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 { vt: VT_LPWSTR, Anonymous: PROPVARIANT_0_0_0 { pwszVal: PWSTR(id.as_mut_ptr()) }, ..Default::default() }),
-            },
+            Anonymous: PROPVARIANT_0 { Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 { vt: VT_LPWSTR, Anonymous: PROPVARIANT_0_0_0 { pwszVal: id }, ..Default::default() }) },
         };
         store.SetValue(&PKEY_AppUserModel_ID, &pv)?;
         let mut clsid = InitPropVariantFromCLSID(&ACTIVATOR)?;

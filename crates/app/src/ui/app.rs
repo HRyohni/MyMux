@@ -500,7 +500,7 @@ pub fn App() -> Element {
     use_effect(|| {
         let (on, combo) = {
             let s = SETTINGS.read();
-            (s.quick_ask_enabled, s.quick_ask_hotkey.clone())
+            (s.quick_ask_enabled && !super::system_settings::RECORDING(), s.quick_ask_hotkey.clone())
         };
         QUICK_HOTKEY.with(|h| {
             if let Some(old) = h.borrow_mut().take() {

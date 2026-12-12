@@ -75,6 +75,31 @@ fn save_in(dir: &Path, name: &str, url: &str, username: &str, password: &str) ->
     write(dir, &all)
 }
 
+/// Saves a login caught on a page under the site's name ("github.com"). An existing login of the
+/// same site and user is replaced; another user of the site gets "github.com-2" and so on.
+/// Returns the name used.
+pub fn save_site_login(url: &str, username: &str, password: &str) -> Result<String> {
+    let dir = util::user_data_dir();
+    let Some(origin) = login_origin(url) else { bail!(t("Adresa mora biti https (http samo za localhost)")) };
+    let name = site_login_name(&read(&dir), &origin, username);
+    save_in(&dir, &name, url, username, password)?;
+    Ok(name)
+}
+
+fn site_login_name(existing: &[Stored], origin: &str, username: &str) -> String {
+    let host = url::Url::parse(origin).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default();
+    let host = if host.starts_with('[') { "localhost" } else { host.strip_prefix("www.").unwrap_or(&host) };
+    let base: String = host.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '-' }).collect();
+    let base = if base.is_empty() { "login".to_string() } else { base };
+    (1..)
+        .map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") })
+        .find(|name| match existing.iter().find(|a| &a.name == name) {
+            None => true,
+            Some(a) => a.origin == origin && a.username == username,
+        })
+        .unwrap_or(base)
+}
+
 pub fn delete_login(name: &str) -> Result<()> {
     let dir = util::user_data_dir();
     let all: Vec<Stored> = read(&dir).into_iter().filter(|a| a.name != name).collect();
@@ -212,6 +237,21 @@ mod tests {
         assert_ne!(login_origin("https://evil.test/github.com"), gh);
         assert_ne!(login_origin("https://github.com:8443"), gh);
         assert_eq!(login_origin("https://github.com:443/x"), gh);
+    }
+
+    #[test]
+    fn names_site_logins_after_the_host() {
+        let st = |name: &str, origin: &str, username: &str| Stored { name: name.into(), origin: origin.into(), username: username.into(), secret: String::new() };
+        let gh = "https://github.com";
+        assert_eq!(site_login_name(&[], "https://www.github.com", "ana"), "github.com");
+        assert_eq!(site_login_name(&[], "http://[::1]:8080", "ana"), "localhost");
+        assert_eq!(site_login_name(&[], "http://localhost:3000", "ana"), "localhost");
+        let all = [st("github.com", gh, "ana"), st("github.com-2", gh, "ivo")];
+        assert_eq!(site_login_name(&all, gh, "ana"), "github.com");
+        assert_eq!(site_login_name(&all, gh, "ivo"), "github.com-2");
+        assert_eq!(site_login_name(&all, gh, "eva"), "github.com-3");
+        // A login of another site saved under the same name is not replaced.
+        assert_eq!(site_login_name(&[st("github.com", "https://gitlab.com", "ana")], gh, "ana"), "github.com-2");
     }
 
     #[cfg(windows)]

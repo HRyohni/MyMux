@@ -44,6 +44,14 @@ pub struct Tab {
     /// Console messages and failed requests of the current page.
     pub debug: Rc<RefCell<DebugCapture>>,
     pub pdf: RefCell<Option<PdfHook>>,
+    /// The page shows a password field (reported by the page script).
+    pub login: Cell<bool>,
+    /// The login last sent from a form of this tab, kept a short while for the "save login" button.
+    pub seen: RefCell<Option<SeenLogin>>,
+    /// When the user clicked "save login"; the page's answer is only taken right after that.
+    pub want_login: Cell<Option<Instant>>,
+    /// Hash of the login saved last from this tab, so the same login sent again offers nothing new.
+    pub saved_login: Cell<u64>,
     _receivers: Vec<ICoreWebView2DevToolsProtocolEventReceiver>,
 }
 
@@ -143,6 +151,31 @@ impl Tab {
     }
 }
 
+/// A login a page sent with its form. Only kept in memory, for a few minutes.
+pub struct SeenLogin {
+    /// The page the form was on.
+    pub url: String,
+    pub user: String,
+    pub pass: String,
+    pub at: Instant,
+}
+
+impl SeenLogin {
+    pub const KEEP: Duration = Duration::from_secs(180);
+
+    pub fn fresh(&self) -> bool {
+        self.at.elapsed() < Self::KEEP
+    }
+
+    /// Tells logins apart without keeping another copy of the password.
+    pub fn key(url: &str, user: &str, pass: &str) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (mymux_store::credentials::login_origin(url), user, pass).hash(&mut h);
+        h.finish()
+    }
+}
+
 pub struct TabSpec<'a> {
     pub session: &'a str,
     pub tab: &'a str,
@@ -212,9 +245,15 @@ pub fn create(window: &dioxus::desktop::tao::window::Window, spec: TabSpec) -> R
                     if args.TryGetWebMessageAsString(&mut p).is_err() {
                         return Ok(());
                     }
-                    let Ok(msg) = serde_json::from_str::<Value>(&take_pwstr(p)) else { return Ok(()) };
+                    let Ok(mut msg) = serde_json::from_str::<Value>(&take_pwstr(p)) else { return Ok(()) };
                     // Only messages signed by our own script; the page can post too.
                     if msg.get("n").and_then(Value::as_str) == Some(nonce.as_str()) {
+                        // The address of the document that sent it, from WebView2 rather than the page.
+                        let mut src = PWSTR::null();
+                        let src = if args.Source(&mut src).is_ok() { take_pwstr(src) } else { String::new() };
+                        if let Value::Object(m) = &mut msg {
+                            m.insert("src".into(), Value::String(src));
+                        }
                         let _ = tx.send(Msg::Ipc { session: s.clone(), tab: t.clone(), msg });
                     }
                     Ok(())
@@ -370,7 +409,7 @@ pub fn create(window: &dioxus::desktop::tao::window::Window, spec: TabSpec) -> R
         }
     }
 
-    Ok(Tab { id: spec.tab.to_string(), view, core, controller, env, find, loading, debug, pdf: RefCell::default(), _receivers: receivers })
+    Ok(Tab { id: spec.tab.to_string(), view, core, controller, env, find, loading, debug, pdf: RefCell::default(), login: Cell::new(false), seen: RefCell::default(), want_login: Cell::new(None), saved_login: Cell::new(0), _receivers: receivers })
 }
 
 /// Calls a DevTools protocol method on the page, or on an attached target's session.

@@ -20,6 +20,24 @@ use std::time::Duration;
 /// Find-in-page results per session (matches, active).
 pub static BROWSER_FIND: GlobalSignal<HashMap<String, (u32, u32)>> = Signal::global(HashMap::new);
 
+/// A short message shown under the toolbar per session (number, text, ok), such as "login saved".
+pub static BROWSER_NOTICE: GlobalSignal<HashMap<String, (u64, String, bool)>> = Signal::global(HashMap::new);
+
+/// Shows `text` under the session's browser toolbar for a few seconds.
+pub fn show_notice(session_id: &str, text: String, ok: bool) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    BROWSER_NOTICE.write().insert(session_id.to_string(), (n, text, ok));
+    let sid = session_id.to_string();
+    dioxus::core::spawn_forever(async move {
+        tokio::time::sleep(Duration::from_secs(if ok { 4 } else { 7 })).await;
+        let mut all = BROWSER_NOTICE.write();
+        if all.get(&sid).is_some_and(|v| v.0 == n) {
+            all.remove(&sid);
+        }
+    });
+}
+
 fn mb(n: u64) -> String {
     if n >= 1024 * 1024 {
         format!("{:.1} MB", n as f64 / 1024.0 / 1024.0)
@@ -192,7 +210,9 @@ pub fn BrowserPanel(session_id: String) -> Element {
     let s = |x: &str| x.to_string();
     let (s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11, s12, s13, s14, s15, s16) =
         (s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid), s(&sid));
-    let s17 = s(&sid);
+    let (s17, s18) = (s(&sid), s(&sid));
+    let login_form = state.as_ref().is_some_and(|s| s.login_form);
+    let notice = BROWSER_NOTICE.read().get(&sid).cloned();
 
     let mut go = move |sid: &str| {
         let u = draft.peek().trim().to_string();
@@ -243,6 +263,14 @@ pub fn BrowserPanel(session_id: String) -> Element {
                     }
                 }
                 div { class: "no-drag flex items-center gap-0.5",
+                    if login_form && active_code.is_none() {
+                        button {
+                            class: "w-7 h-7 shrink-0 rounded-md flex items-center justify-center text-accent bg-accent-soft hover:text-fg",
+                            title: t("Spremi prijavu: korisničko ime i lozinku s ove stranice sprema u Prijave (šifrirano), da se Claude može prijaviti umjesto tebe"),
+                            onclick: move |_| browser().save_login(&s18),
+                            Icon { svg: icons::KEY_ROUND, size: 15 }
+                        }
+                    }
                     button {
                         class: if picking { "{btn} text-accent" } else { btn.to_string() },
                         disabled: url.is_empty() || active_code.is_some(),
@@ -426,6 +454,17 @@ pub fn BrowserPanel(session_id: String) -> Element {
                         },
                         Icon { svg: icons::X, size: 13 }
                     }
+                }
+            }
+
+            if let Some((_, text, ok)) = notice {
+                div { class: "h-7 shrink-0 flex items-center gap-1.5 px-2 border-b border-border text-[12px] min-w-0",
+                    if ok {
+                        Icon { svg: icons::CIRCLE_CHECK, size: 13, class: "text-ok shrink-0" }
+                    } else {
+                        Icon { svg: icons::ALERT_CIRCLE, size: 13, class: "text-danger shrink-0" }
+                    }
+                    span { class: "truncate", title: "{text}", "{text}" }
                 }
             }
 

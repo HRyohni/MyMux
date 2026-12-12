@@ -39,6 +39,7 @@ impl BrowserHost for FakeBrowser {
             active_tab: "t1".into(),
             zoom: 1.0,
             picking: false,
+            login_form: false,
         })
     }
     async fn eval(&self, _: &str, js: &str) -> Result<Value> {

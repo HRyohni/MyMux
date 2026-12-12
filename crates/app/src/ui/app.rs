@@ -179,6 +179,7 @@ fn handle_browser(ev: BrowserEvent) {
                 _ => STORE.write().add_element(&session_id, element),
             }
         }
+        BrowserEvent::Notice { session_id, text, ok } => super::browser_panel::show_notice(&session_id, text, ok),
     }
 }
 

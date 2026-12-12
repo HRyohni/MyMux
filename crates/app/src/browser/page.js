@@ -476,6 +476,52 @@
     })
   }
 
+  // ---- login forms ---------------------------------------------------------
+  // Tells the app whether the page shows a password field (its "save login" button). The user name
+  // and password go to the app only through the signed channel: when the app asks (login()), and when
+  // a filled-in form is sent or goes away, so the button still works on the page that follows.
+
+  const shownInput = (el) => !el.disabled && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'
+  const passwordField = () => [...document.querySelectorAll('input[type=password]')].find(shownInput) || null
+  const USER_TYPES = ['text', 'email', 'tel']
+
+  /** The user name field of a password field: autocomplete=username/email, else the nearest text input before it. */
+  function userField(pw) {
+    const inputs = [...((pw && pw.form) || document).querySelectorAll('input')].filter((i) => i !== pw && shownInput(i))
+    const named = inputs.find((i) => /\b(username|email)\b/.test(i.getAttribute('autocomplete') || ''))
+    if (named) return named
+    const before = pw ? inputs.filter((i) => pw.compareDocumentPosition(i) & Node.DOCUMENT_POSITION_PRECEDING) : inputs
+    return before.reverse().find((i) => USER_TYPES.includes(i.type)) || null
+  }
+
+  function readLogin() {
+    const pw = passwordField() || [...document.querySelectorAll('input[type=password]')].find((i) => i.value) || null
+    const user = userField(pw)
+    return { user: user ? user.value.trim() : '', pass: pw ? pw.value : '' }
+  }
+
+  let loginOn = false
+  let loginTimer = 0
+  /** What was last typed into the login form, until it is handed to the app. */
+  let typed = null
+  const remember = () => { const v = readLogin(); if (v.pass) typed = v }
+  const flushTyped = () => { if (typed) { send({ t: 'loginSeen', user: typed.user, pass: typed.pass }); typed = null } }
+  function checkLogin() {
+    loginTimer = 0
+    const on = !!passwordField()
+    if (on !== loginOn) { loginOn = on; send({ t: 'login', on }) }
+    if (!on) flushTyped()
+  }
+  const queueLogin = () => { if (!loginTimer) loginTimer = setTimeout(checkLogin, 400) }
+  new MutationObserver(queueLogin).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['type', 'style', 'class', 'hidden', 'disabled'] })
+  document.addEventListener('DOMContentLoaded', queueLogin)
+  window.addEventListener('load', queueLogin)
+  const onLoginInput = (e) => { if (loginOn && e.isTrusted && e.target instanceof HTMLInputElement) remember() }
+  document.addEventListener('input', onLoginInput, true)
+  document.addEventListener('change', onLoginInput, true)
+  document.addEventListener('submit', () => { remember(); flushTyped() }, true)
+  window.addEventListener('pagehide', () => { if (loginOn) remember(); flushTyped() })
+
   // ---- wiring --------------------------------------------------------------
 
   const onBubble = (e) => !!host && e.target === host
@@ -503,6 +549,8 @@
       },
       pick(on) { if (on) startPick(); else stopPick() },
       pdfSelection(picked, x, y) { if (isPdf) pdfSelection(picked, Number(x), Number(y)) },
+      // The app takes the answer only right after the user clicked its "save login" button.
+      login() { const v = readLogin(); send({ t: 'loginNow', ...(v.pass || !typed ? v : typed) }) },
     }),
   })
   send({ t: 'hello', pdf: isPdf })

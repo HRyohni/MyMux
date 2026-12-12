@@ -30,7 +30,12 @@ pub fn WindowControls() -> Element {
                     Icon { svg: icons::SQUARE, size: 12 }
                 }
             }
-            button { class: "{btn} hover:bg-danger hover:text-white", title: t("Zatvori"), onclick: move |_| window().close(),
+            button { class: "{btn} hover:bg-danger hover:text-white", title: t("Zatvori"), onclick: move |_| {
+                    if let Some(a) = crate::runtime::agent_opt() {
+                        a.close_all();
+                    }
+                    window().close();
+                },
                 Icon { svg: icons::X, size: 16 }
             }
         }

@@ -89,7 +89,7 @@ pub fn flash(on: bool) {
 pub fn relaunch() {
     if let Ok(exe) = std::env::current_exe() {
         release_instance_lock();
-        let _ = std::process::Command::new(exe).args(std::env::args().skip(1)).spawn();
+        let _ = std::process::Command::new(exe).args(std::env::args().skip(1)).env("MYMUX_RELAUNCH", "1").spawn();
     }
     post(UiMsg::Quit);
 }
@@ -116,7 +116,24 @@ pub fn claim_instance(rt: &tokio::runtime::Runtime) -> bool {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
     let name = pipe_name();
-    let first = rt.block_on(async { ServerOptions::new().first_pipe_instance(true).create(&name) });
+    // A relaunch (language switch) waits for the old instance to let go of the profile.
+    let relaunched = std::env::var_os("MYMUX_RELAUNCH").is_some();
+    if relaunched {
+        std::env::remove_var("MYMUX_RELAUNCH");
+    }
+    let first = rt.block_on(async {
+        let mut tries = if relaunched { 100 } else { 1 };
+        loop {
+            match ServerOptions::new().first_pipe_instance(true).create(&name) {
+                Ok(s) => return Ok(s),
+                Err(e) if tries <= 1 => return Err(e),
+                Err(_) => {
+                    tries -= 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+            }
+        }
+    });
     match first {
         Ok(mut server) => {
             rt.spawn(async move {

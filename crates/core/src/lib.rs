@@ -10,4 +10,4 @@ pub mod types;
 
 pub use browser::BrowserHost;
 pub use events::{AgentEvent, EventSender};
-pub use i18n::t;
+pub use i18n::{t, tv};

@@ -31,17 +31,21 @@ two-face = { version = "0.4", default-features = false, features = ["syntect-fan
 rusty-leveldb = "3"
 sys-locale = "0.3"
 arboard = { version = "3", default-features = false }
-rfd = "0.17"
 open = "5"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
+# Browser panel (src/browser): native dialogs and the WebView2 COM API behind wry.
+# The rest of the app: toasts, taskbar flashing, the window screenshot.
 [target.'cfg(windows)'.dependencies]
-tauri-winrt-notification = "0.7"
-windows-sys = { version = "0.60", features = [
+rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
+webview2-com = "0.38"
+windows = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_Storage_Xps",
-  "Win32_System_Threading",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
+tauri-winrt-notification = "0.7"

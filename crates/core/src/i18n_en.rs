@@ -984,4 +984,11 @@ pub(crate) static TEAM: &[(&str, &str)] = &[
     (r"raspored", r"layout"),
     (r"{done}/{all} gotovo", r"{done}/{all} done"),
     (r"Što se promijenilo otkad nisi gledao", r"What changed since you last looked"),
+    (r"Prijavi grešku", r"Report a bug"),
+    (r"Što se dogodilo?", r"What happened?"),
+    (r"Spremam…", r"Saving…"),
+    (r"logovi u zip i prijava na GitHubu", r"logs into a zip and an issue on GitHub"),
+    (r"Spremi logove aplikacije u zip i otvori prijavu na GitHubu. Razgovori i lozinke se ne šalju.", r"Saves the app's logs into a zip and opens an issue on GitHub. Conversations and passwords are not included."),
+    (r"Spremljeno: {path}. Na GitHubu povuci zip u otvoreni issue i klikni Submit.", r"Saved: {path}. On GitHub, drag the zip into the open issue and click Submit."),
+    (r"Prijava nije spremljena: {error}", r"The report was not saved: {error}"),
 ];

@@ -5,6 +5,7 @@ mod actions;
 // The panel's API is wider than what the UI calls (cdp is for the agent's host).
 #[allow(dead_code)]
 mod browser;
+mod bug_report;
 mod notify;
 mod platform;
 mod quick_ask;
@@ -27,6 +28,7 @@ fn main() {
         std::env::set_var("MYMUX_USER_DATA", dir);
     }
     install_crash_log();
+    bug_report::init_log();
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
     let _guard = rt.enter();
     if !platform::claim_instance(&rt) {

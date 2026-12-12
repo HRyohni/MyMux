@@ -6,7 +6,7 @@
 //! UI runtime, so no callback ever runs while the panel's state is borrowed.
 
 mod host;
-mod os;
+pub(crate) mod os;
 mod tab;
 mod util;
 

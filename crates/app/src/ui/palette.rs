@@ -68,6 +68,10 @@ fn run_command(c: Cmd) {
         Cmd::Group(id) => STORE.write().switch_group(&id),
         Cmd::NewApp => *super::new_app::NEW_APP_OPEN.write() = true,
         Cmd::NewLead => super::team_panel::new_lead(),
+        Cmd::ReportBug => {
+            *SETTINGS_TAB.write() = "system";
+            STORE.write().settings_open = true;
+        }
     }
 }
 

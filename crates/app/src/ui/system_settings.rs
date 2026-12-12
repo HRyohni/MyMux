@@ -13,6 +13,22 @@ pub static UPDATE: GlobalSignal<Status> = Signal::global(updater::status);
 pub static HOTKEY_ERROR: GlobalSignal<Option<String>> = Signal::global(|| None);
 /// A new hotkey is being recorded: the current one is let go meanwhile, or pressing it would fire it.
 pub static RECORDING: GlobalSignal<bool> = Signal::global(|| false);
+/// The last bug report: being written, written (zip path) or failed.
+static BUG_REPORT: GlobalSignal<Option<Result<String, String>>> = Signal::global(|| None);
+
+/// Packs the logs into a zip, shows it in Explorer and opens a prefilled GitHub issue.
+pub fn report_bug(description: String) {
+    let info = crate::bug_report::system_info(Some(&SETTINGS.peek()));
+    *BUG_REPORT.write() = Some(Ok(String::new()));
+    spawn(async move {
+        let res = tokio::task::spawn_blocking(move || crate::bug_report::send(&description, &info)).await;
+        *BUG_REPORT.write() = Some(match res {
+            Ok(Ok(p)) => Ok(p.display().to_string()),
+            Ok(Err(e)) => Err(format!("{e:#}")),
+            Err(e) => Err(e.to_string()),
+        });
+    });
+}
 
 const BUTTON: &str = "px-3 py-1.5 rounded-lg border border-border bg-bg text-[12.5px] hover:bg-bg-elev2 disabled:opacity-40";
 
@@ -84,6 +100,14 @@ pub fn SystemSettings() -> Element {
     let unsupported = matches!(status, Status::Unsupported(_));
     let busy = matches!(status, Status::Checking | Status::Downloading(..));
     let hotkey_error = HOTKEY_ERROR.read().clone();
+    let mut bug_text = use_signal(String::new);
+    let bug = BUG_REPORT.read().clone();
+    let bug_busy = matches!(&bug, Some(Ok(p)) if p.is_empty());
+    let bug_hint = match &bug {
+        Some(Ok(p)) if !p.is_empty() => tv("Spremljeno: {path}. Na GitHubu povuci zip u otvoreni issue i klikni Submit.", &[("path", p)]),
+        Some(Err(e)) => tv("Prijava nije spremljena: {error}", &[("error", e)]),
+        _ => t("Spremi logove aplikacije u zip i otvori prijavu na GitHubu. Razgovori i lozinke se ne šalju."),
+    };
     rsx! {
         div { class: "divide-y divide-border",
             Row {
@@ -122,6 +146,19 @@ pub fn SystemSettings() -> Element {
                     class: "accent-accent w-4 h-4",
                     checked: s.auto_update,
                     onchange: move |e| SETTINGS.write().auto_update = e.checked(),
+                }
+            }
+            Row { label: t("Prijavi grešku"), hint: Some(bug_hint),
+                input {
+                    r#type: "text",
+                    class: "w-64 px-2 py-1 rounded-lg border border-border bg-bg text-[12.5px]",
+                    placeholder: t("Što se dogodilo?"),
+                    value: "{bug_text}",
+                    oninput: move |e| bug_text.set(e.value()),
+                }
+                button { class: BUTTON, disabled: bug_busy,
+                    onclick: move |_| report_bug(bug_text.peek().clone()),
+                    {if bug_busy { t("Spremam…") } else { t("Prijavi grešku") }}
                 }
             }
             Row { label: tv("Verzija {version}", &[("version", &env!("CARGO_PKG_VERSION"))]), hint: Some(status_text(&status)).filter(|h| !h.is_empty()),

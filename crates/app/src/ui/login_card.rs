@@ -9,9 +9,14 @@ use dioxus::prelude::*;
 use mymux_core::t;
 use mymux_core::types::{LoginAnswer, LoginRequest};
 
+/// Answers a login request; the card and the inbox both go through here.
+pub fn answer_login(session_id: &str, request_id: &str, a: LoginAnswer) {
+    STORE.write().resolve_login(session_id, request_id);
+    agent().answer_login(request_id, a);
+}
+
 fn answer(req: &LoginRequest, a: LoginAnswer) {
-    STORE.write().resolve_login(&req.session_id, &req.request_id);
-    agent().answer_login(&req.request_id, a);
+    answer_login(&req.session_id, &req.request_id, a);
 }
 
 #[component]

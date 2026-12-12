@@ -4,6 +4,7 @@
 use super::common::{basename, Icon, Modal};
 use super::elicitation::answer_elicitation;
 use super::icons;
+use super::login_card::answer_login;
 use super::permission::answer_permission;
 use crate::runtime::{js, STORE};
 use crate::state::inbox::{answer, collect, kind_label, summary, InboxAnswer, InboxItem, InboxKey, InboxKind};
@@ -19,13 +20,14 @@ pub fn apply(a: InboxAnswer) {
     match a {
         InboxAnswer::Permission { session_id, request_id, answer } => answer_permission(&session_id, &request_id, answer),
         InboxAnswer::Elicitation { session_id, request_id, answer } => answer_elicitation(&session_id, &request_id, answer),
+        InboxAnswer::Login { session_id, request_id, answer } => answer_login(&session_id, &request_id, answer),
         InboxAnswer::Read(sid) => STORE.write().mark_read(&sid),
     }
 }
 
 fn icon_of(kind: &InboxKind) -> (&'static str, &'static str) {
     match kind {
-        InboxKind::Permission(_) => (icons::SHIELD_ALERT, "text-warn"),
+        InboxKind::Permission(_) | InboxKind::Login(_) => (icons::SHIELD_ALERT, "text-warn"),
         InboxKind::Question(_) => (icons::MESSAGE_CIRCLE_QUESTION, "text-accent"),
         InboxKind::Plan(_) => (icons::CLIPBOARD_LIST, "text-accent"),
         InboxKind::Elicitation(_) => (icons::PLUG, "text-accent"),
@@ -47,6 +49,8 @@ fn key_hints(item: &InboxItem) -> Vec<(&'static str, InboxKey, String)> {
             (InboxKind::Plan(_), _) => t("Nastavi planirati"),
             (InboxKind::Question(_), _) => t("Preskoči"),
             (InboxKind::Elicitation(_), InboxKey::Allow) => t("Gotovo, nastavi"),
+            (InboxKind::Login(_), InboxKey::Allow) => t("Dopusti jednom"),
+            (InboxKind::Login(_), InboxKey::Always) => t("Dopusti za ovaj razgovor"),
             (InboxKind::Finished { .. }, _) => t("Makni"),
             (_, InboxKey::Allow) => t("Dopusti"),
             (_, InboxKey::Always) => t("Dopusti i zapamti"),

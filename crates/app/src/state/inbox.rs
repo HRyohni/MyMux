@@ -3,7 +3,7 @@
 
 use super::layout::group_of_session;
 use super::store::Store;
-use mymux_core::types::{ElicitationAnswer, ElicitationRequest, PermissionAnswer, PermissionRequest};
+use mymux_core::types::{ElicitationAnswer, ElicitationRequest, LoginAnswer, LoginRequest, PermissionAnswer, PermissionRequest};
 use mymux_core::{t, tv};
 use serde_json::{json, Value};
 
@@ -18,6 +18,8 @@ pub enum InboxKind {
     Plan(PermissionRequest),
     /// An MCP server asking for input.
     Elicitation(ElicitationRequest),
+    /// browser_login waiting to sign in with a saved account.
+    Login(LoginRequest),
     /// A turn finished while the conversation was out of view.
     Finished { is_error: bool },
 }
@@ -38,6 +40,7 @@ impl InboxItem {
         match &self.kind {
             InboxKind::Permission(r) | InboxKind::Question(r) | InboxKind::Plan(r) => format!("p:{}", r.request_id),
             InboxKind::Elicitation(e) => format!("e:{}", e.request_id),
+            InboxKind::Login(l) => format!("l:{}", l.request_id),
             InboxKind::Finished { .. } => format!("f:{}", self.session_id),
         }
     }
@@ -68,6 +71,9 @@ pub fn collect(st: &Store) -> Vec<InboxItem> {
         for e in &s.elicitations {
             blocking.push(base(InboxKind::Elicitation(e.clone())));
         }
+        for l in &s.logins {
+            blocking.push(base(InboxKind::Login(l.clone())));
+        }
         if let Some(is_error) = s.unread.filter(|_| !s.waiting()) {
             finished.push(base(InboxKind::Finished { is_error }));
         }
@@ -78,7 +84,7 @@ pub fn collect(st: &Store) -> Vec<InboxItem> {
 
 /// How many items wait, for the badge.
 pub fn count(st: &Store) -> usize {
-    st.sessions.values().map(|s| s.pending.len() + s.elicitations.len() + usize::from(s.unread.is_some() && !s.waiting())).sum()
+    st.sessions.values().map(|s| s.pending.len() + s.elicitations.len() + s.logins.len() + usize::from(s.unread.is_some() && !s.waiting())).sum()
 }
 
 fn clip(s: &str, n: usize) -> String {
@@ -128,6 +134,7 @@ pub fn summary(item: &InboxItem) -> String {
         InboxKind::Question(r) => clip(r.input["questions"][0]["question"].as_str().unwrap_or(""), 140),
         InboxKind::Plan(r) => clip(r.input["plan"].as_str().unwrap_or("").lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim_start_matches('#').trim(), 140),
         InboxKind::Elicitation(e) => clip(&format!("{}: {}", e.server_name, e.message), 140),
+        InboxKind::Login(l) => clip(&format!("{} · {}", l.account.username, l.account.origin), 140),
         InboxKind::Finished { .. } => String::new(),
     }
 }
@@ -139,6 +146,7 @@ pub fn kind_label(item: &InboxItem) -> String {
         InboxKind::Question(_) => t("ima pitanje"),
         InboxKind::Plan(_) => t("plan čeka pregled"),
         InboxKind::Elicitation(e) => tv("MCP server {name} traži unos", &[("name", &e.server_name)]),
+        InboxKind::Login(l) => tv("želi se prijaviti ({account})", &[("account", &l.account.name)]),
         InboxKind::Finished { is_error: false } => t("gotovo, nepročitano"),
         InboxKind::Finished { is_error: true } => t("završio s greškom"),
     }
@@ -190,6 +198,7 @@ pub enum InboxKey {
 pub enum InboxAnswer {
     Permission { session_id: String, request_id: String, answer: PermissionAnswer },
     Elicitation { session_id: String, request_id: String, answer: ElicitationAnswer },
+    Login { session_id: String, request_id: String, answer: LoginAnswer },
     /// Dismisses a finished turn.
     Read(String),
 }
@@ -208,6 +217,15 @@ pub fn answer(item: &InboxItem, key: InboxKey) -> Option<InboxAnswer> {
         (InboxKind::Plan(r), InboxKey::Deny) => perm(r, keep_planning("")),
         (InboxKind::Elicitation(e), InboxKey::Allow) if e.mode == "url" => elic(e, ElicitationAnswer::Accept { content: None }),
         (InboxKind::Elicitation(e), InboxKey::Deny) => elic(e, ElicitationAnswer::Decline),
+        (InboxKind::Login(l), key) => Some(InboxAnswer::Login {
+            session_id: l.session_id.clone(),
+            request_id: l.request_id.clone(),
+            answer: match key {
+                InboxKey::Allow => LoginAnswer::Once,
+                InboxKey::Always => LoginAnswer::Session,
+                InboxKey::Deny => LoginAnswer::Deny,
+            },
+        }),
         (InboxKind::Finished { .. }, InboxKey::Deny) => Some(InboxAnswer::Read(item.session_id.clone())),
         _ => None,
     }
@@ -289,5 +307,22 @@ mod tests {
         assert_eq!(answer(&items[2], InboxKey::Allow), None, "a question needs its choices");
         assert_eq!(summary(&items[2]), "Koja boja?");
         assert_eq!(summary(&items[0]), "Write: src/a.txt");
+    }
+
+    #[test]
+    fn logins_wait_and_answer_once_for_the_conversation_or_no() {
+        let mut s = store();
+        let account = mymux_core::types::LoginAccount { name: "github".into(), origin: "https://github.com".into(), username: "ana".into() };
+        s.add_login(LoginRequest { request_id: "l1".into(), session_id: "B".into(), account, url: "https://github.com/login".into() });
+        let items = collect(&s);
+        assert_eq!((items.len(), count(&s), items[0].key()), (1, 1, "l:l1".to_string()));
+        assert_eq!(summary(&items[0]), "ana · https://github.com");
+        let ans = |k| match answer(&items[0], k) {
+            Some(InboxAnswer::Login { session_id, request_id, answer }) if session_id == "B" && request_id == "l1" => answer,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!((ans(InboxKey::Allow), ans(InboxKey::Always), ans(InboxKey::Deny)), (LoginAnswer::Once, LoginAnswer::Session, LoginAnswer::Deny));
+        s.resolve_login("B", "l1");
+        assert_eq!(count(&s), 0);
     }
 }

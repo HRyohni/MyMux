@@ -2598,11 +2598,14 @@ dependencies = [
  "mymux-agent",
  "mymux-core",
  "mymux-store",
+ "rfd",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
  "uuid",
+ "webview2-com",
+ "windows",
 ]
 
 [[package]]

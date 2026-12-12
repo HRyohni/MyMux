@@ -46,6 +46,7 @@ struct Tray {
 thread_local! {
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
     static RESTORED: Cell<bool> = const { Cell::new(false) };
+    static QUICK_HOTKEY: RefCell<Option<dioxus::desktop::ShortcutHandle>> = const { RefCell::new(None) };
 }
 
 static SEQ: AtomicU64 = AtomicU64::new(1);
@@ -298,21 +299,10 @@ fn handle_ui(msg: UiMsg) {
                 STORE.write().show_session(&sid);
             }
         }
-        UiMsg::Update(version, url) => {
-            let body = tv("Verzija {version} je dostupna na GitHubu. Klik otvara stranicu izdanja.", &[("version", &version)]);
-            #[cfg(windows)]
-            std::thread::spawn(move || {
-                let _ = tauri_winrt_notification::Toast::new(tauri_winrt_notification::Toast::POWERSHELL_APP_ID)
-                    .title("mymux")
-                    .text1(&body)
-                    .on_activated(move |_| {
-                        browser::open_path(&url);
-                        Ok(())
-                    })
-                    .show();
-                std::thread::sleep(Duration::from_secs(30));
-            });
-        }
+        UiMsg::Update(status) => super::system_settings::on_update(status),
+        UiMsg::RestartForUpdate => super::system_settings::restart_for_update(),
+        UiMsg::QuickAsk(cap) => super::quick_popup::open_popup(cap),
+        UiMsg::QuickSend(q) => super::quick_popup::quick_send(q),
         UiMsg::Dev(cmd) => match cmd {
             DevCommand::Resume { sdk_session_id, cwd } => {
                 spawn(async move {
@@ -332,6 +322,7 @@ fn handle_ui(msg: UiMsg) {
             if let Some(a) = crate::runtime::agent_opt() {
                 a.close_all();
             }
+            crate::updater::apply_staged(false);
             std::process::exit(0);
         }
     }
@@ -390,6 +381,14 @@ async fn dev_hooks() {
         spawn(async move {
             tokio::time::sleep(Duration::from_millis(ms)).await;
             post(UiMsg::Dev(DevCommand::ToggleSidebar));
+        });
+    }
+    // MYMUX_DEV_QUICKASK opens the quick-ask window with that text, as the hotkey would.
+    if let Some(text) = env("MYMUX_DEV_QUICKASK") {
+        spawn(async move {
+            tokio::time::sleep(Duration::from_millis(2500)).await;
+            let p = window().outer_position().map(|p| (p.x + 200, p.y + 200)).unwrap_or((200, 200));
+            post(UiMsg::QuickAsk(crate::quick_ask::Capture { text, cursor: p }));
         });
     }
     if let Some(dir) = env("MYMUX_AUTOSPLIT") {
@@ -489,7 +488,39 @@ pub fn App() -> Element {
         set_agent(AgentManager::new(EventSender::new(|ev| post(UiMsg::Agent(ev))), host));
         install_tray();
         super::markdown::warm_up();
-        platform::check_for_update();
+        crate::updater::start();
+    });
+    // Closing the main window ends the app: the quick-ask window goes too, a staged update is put in place.
+    use_drop(|| {
+        super::quick_popup::close_popup();
+        crate::updater::apply_staged(false);
+    });
+
+    // The quick-ask hotkey follows the settings.
+    use_effect(|| {
+        let (on, combo) = {
+            let s = SETTINGS.read();
+            (s.quick_ask_enabled, s.quick_ask_hotkey.clone())
+        };
+        QUICK_HOTKEY.with(|h| {
+            if let Some(old) = h.borrow_mut().take() {
+                window().remove_shortcut(old);
+            }
+            let mut error = None;
+            if let (true, Some(hk)) = (on, crate::quick_ask::parse_hotkey(&combo)) {
+                match window().create_shortcut(hk, |state| {
+                    if state == dioxus::desktop::HotKeyState::Pressed {
+                        crate::quick_ask::trigger();
+                    }
+                }) {
+                    Ok(handle) => *h.borrow_mut() = Some(handle),
+                    Err(_) => error = Some(tv("{combo} je zauzet (koristi ga druga aplikacija).", &[("combo", &combo)])),
+                }
+            }
+            if *super::system_settings::HOTKEY_ERROR.peek() != error {
+                *super::system_settings::HOTKEY_ERROR.write() = error;
+            }
+        });
     });
 
     // Everything other threads report.
@@ -518,6 +549,7 @@ pub fn App() -> Element {
     // Settings: theme, zoom, the quick asks of the pie, shortcuts known to the page; saved on every change.
     use_effect(|| {
         let s = SETTINGS.read().clone();
+        crate::updater::set_auto(s.auto_update);
         js(format!("document.documentElement.dataset.theme = {}", js_str(&s.theme)));
         let zoom = s.zoom.clamp(0.5, 2.0);
         window().set_zoom_level(zoom);
@@ -597,6 +629,7 @@ pub fn App() -> Element {
                 }
                 WindowEvent::Focused(true) => platform::flash(false),
                 WindowEvent::CloseRequested => {
+                    super::quick_popup::close_popup();
                     if let Some(a) = crate::runtime::agent_opt() {
                         a.close_all();
                     }

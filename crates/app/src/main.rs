@@ -5,16 +5,19 @@ mod actions;
 // The panel's API is wider than what the UI calls (cdp is for the agent's host).
 #[allow(dead_code)]
 mod browser;
+mod notify;
 mod platform;
+mod quick_ask;
 mod runtime;
 mod state;
 mod storage;
 mod ui;
+mod updater;
 
 use dioxus::desktop::{Config, LogicalSize, WindowBuilder};
 use mymux_core::i18n::{set_lang, Lang};
 
-const APP_CSS: &str = include_str!("../assets/app.css");
+pub(crate) const APP_CSS: &str = include_str!("../assets/app.css");
 const BRIDGE_JS: &str = include_str!("../assets/bridge.js");
 
 fn main() {
@@ -29,6 +32,7 @@ fn main() {
         return;
     }
     runtime::init_channel();
+    notify::init();
 
     let settings = state::settings::load();
     // The language is fixed for the life of the window, so everything rendered agrees.

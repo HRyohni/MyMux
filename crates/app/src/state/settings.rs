@@ -37,6 +37,12 @@ pub struct Settings {
     pub mcp_servers: McpServers,
     /// The first-start walkthrough was seen (or skipped).
     pub onboarded: bool,
+    /// Download new releases in the background and install them at quit.
+    pub auto_update: bool,
+    /// The system-wide quick-ask hotkey is registered.
+    pub quick_ask_enabled: bool,
+    /// Its combo ("Ctrl+Shift+Space").
+    pub quick_ask_hotkey: String,
 }
 
 impl Default for Settings {
@@ -54,6 +60,9 @@ impl Default for Settings {
             quick_asks: default_quick_asks(),
             mcp_servers: McpServers::new(),
             onboarded: false,
+            auto_update: true,
+            quick_ask_enabled: true,
+            quick_ask_hotkey: crate::quick_ask::DEFAULT_HOTKEY.into(),
         }
     }
 }
@@ -108,6 +117,15 @@ pub fn from_saved(saved: Option<&Value>, legacy_sound: Option<&str>, system: &st
     if let Some(v) = saved.get("mcpServers").and_then(|v| serde_json::from_value(v.clone()).ok()) {
         s.mcp_servers = v;
     }
+    if let Some(v) = saved.get("autoUpdate").and_then(Value::as_bool) {
+        s.auto_update = v;
+    }
+    if let Some(v) = saved.get("quickAskEnabled").and_then(Value::as_bool) {
+        s.quick_ask_enabled = v;
+    }
+    if let Some(v) = str_of("quickAskHotkey").filter(|v| crate::quick_ask::parse_hotkey(v).is_some()) {
+        s.quick_ask_hotkey = v;
+    }
     // Settings saved before the walkthrough existed mean the app is not new to this user.
     s.onboarded = saved.get("onboarded").and_then(Value::as_bool).unwrap_or(true);
     // Existing users keep Croatian; a new install follows the system language.
@@ -150,6 +168,14 @@ mod tests {
         assert_eq!(s.keys.get("newChat").map(String::as_str), Some("Alt+N"));
         assert!(!s.keys.contains_key("gone"));
         assert_eq!(s.keys.get("find").map(String::as_str), Some("Ctrl+F"));
+    }
+
+    #[test]
+    fn reads_update_and_hotkey_settings() {
+        let s = from_saved(Some(&json!({ "autoUpdate": false, "quickAskEnabled": false, "quickAskHotkey": "Alt+Q" })), None, "en");
+        assert_eq!((s.auto_update, s.quick_ask_enabled, s.quick_ask_hotkey.as_str()), (false, false, "Alt+Q"));
+        let s = from_saved(Some(&json!({ "quickAskHotkey": "Q" })), None, "en");
+        assert_eq!((s.auto_update, s.quick_ask_enabled, s.quick_ask_hotkey.as_str()), (true, true, "Ctrl+Shift+Space"));
     }
 
     #[test]

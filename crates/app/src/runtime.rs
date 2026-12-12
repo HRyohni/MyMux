@@ -25,8 +25,14 @@ pub enum UiMsg {
     Browser(BrowserEvent),
     /// Bring the window to the front, and show the session if given (tray, notification, second launch).
     Reveal(Option<String>),
-    /// A newer release exists (version, page).
-    Update(String, String),
+    /// The updater's state changed.
+    Update(crate::updater::Status),
+    /// Put the staged update in place and start the new version.
+    RestartForUpdate,
+    /// The quick-ask hotkey picked up a selection: open its window.
+    QuickAsk(crate::quick_ask::Capture),
+    /// The quick-ask window sends text and a question to a conversation.
+    QuickSend(crate::quick_ask::QuickSend),
     Dev(DevCommand),
     Quit,
 }

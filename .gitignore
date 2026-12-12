@@ -4,3 +4,4 @@ dist
 *.log
 *.tsbuildinfo
 /target
+/dist-rust

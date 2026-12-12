@@ -27,6 +27,7 @@ const TABS: &[(&str, &str)] = &[
     ("mcp", "MCP serveri"),
     ("rules", "Dopuštenja i hookovi"),
     ("account", "Račun i potrošnja"),
+    ("system", "Sustav"),
 ];
 
 const SELECT: &str = "bg-bg border border-border rounded-lg px-2.5 py-1.5 text-[13px] outline-none focus:border-border-strong";
@@ -1052,6 +1053,7 @@ pub fn SettingsModal(on_close: EventHandler<()>) -> Element {
                         "logins" => rsx! { Logins {} },
                         "layouts" => rsx! { Layouts { on_close } },
                         "rules" => rsx! { Rules { cwd: cwd.clone() } },
+                        "system" => rsx! { super::system_settings::SystemSettings {} },
                         _ => rsx! { Account { session_id: live.clone() } },
                     }
                 }

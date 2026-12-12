@@ -1,5 +1,5 @@
 //! The window/app half of src/main/index.ts: native dialogs, toasts, the tray icon, taskbar flashing,
-//! single instance, relaunch, the window screenshot of the dev hooks and the update check.
+//! single instance, relaunch and the window screenshot of the dev hooks.
 
 use crate::runtime::{post, UiMsg};
 use dioxus::desktop::window;
@@ -42,26 +42,7 @@ pub async fn save_export_path(default_name: &str) -> Option<String> {
 
 /// A Windows toast; clicking it brings the window back and shows `session_id` if given.
 pub fn toast(body: &str, session_id: Option<String>) {
-    #[cfg(windows)]
-    {
-        use tauri_winrt_notification::Toast;
-        let body = body.to_string();
-        std::thread::spawn(move || {
-            let r = Toast::new(Toast::POWERSHELL_APP_ID)
-                .title("mymux")
-                .text1(&body)
-                .on_activated(move |_| {
-                    post(UiMsg::Reveal(session_id.clone()));
-                    Ok(())
-                })
-                .show();
-            if let Err(e) = r {
-                tracing::warn!("notification not shown: {e:?}");
-            }
-            // The click handler lives as long as this thread holds the toast.
-            std::thread::sleep(std::time::Duration::from_secs(30));
-        });
-    }
+    crate::notify::show(body, crate::notify::ToastAction::Open(session_id), vec![]);
 }
 
 /// Brings the window to the front.
@@ -107,7 +88,7 @@ fn pipe_name() -> String {
 
 static RELEASED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-fn release_instance_lock() {
+pub fn release_instance_lock() {
     RELEASED.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
@@ -208,45 +189,4 @@ pub fn capture_window(path: &str) -> anyhow::Result<()> {
         image::save_buffer(path, &px, w as u32, h as u32, image::ColorType::Rgba8)?;
     }
     Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// Update check: the release feed of build.publish in package.json (GitHub HRyohni/MyMux).
-
-const RELEASES: &str = "https://api.github.com/repos/HRyohni/MyMux/releases/latest";
-
-fn version_key(v: &str) -> Vec<u64> {
-    v.trim_start_matches('v').split(['.', '-']).map(|p| p.parse().unwrap_or(0)).take(3).collect()
-}
-
-/// Asks GitHub for the latest release once; a newer one is reported to the UI.
-pub fn check_for_update() {
-    // Dev runs have no update feed.
-    if cfg!(debug_assertions) || std::env::var_os("MYMUX_NO_UPDATE").is_some() {
-        return;
-    }
-    std::thread::spawn(|| {
-        let mut cmd = std::process::Command::new("curl.exe");
-        cmd.args(["-sfL", "--max-time", "20", "-H", "User-Agent: mymux", "-H", "Accept: application/vnd.github+json", RELEASES]);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000);
-        }
-        let Ok(out) = cmd.output() else { return };
-        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else { return };
-        let (Some(tag), Some(url)) = (v["tag_name"].as_str(), v["html_url"].as_str()) else { return };
-        if version_key(tag) > version_key(env!("CARGO_PKG_VERSION")) {
-            post(UiMsg::Update(tag.trim_start_matches('v').to_string(), url.to_string()));
-        }
-    });
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn compares_release_versions() {
-        assert!(super::version_key("v0.10.0") > super::version_key("0.4.0"));
-        assert!(super::version_key("0.4.0") == super::version_key("v0.4.0"));
-    }
 }

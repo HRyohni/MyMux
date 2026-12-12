@@ -33,18 +33,39 @@ sys-locale = "0.3"
 arboard = { version = "3", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+# Updater: the release feed and download over rustls, the checksum and the release zip.
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+sha2 = "0.10"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# The quick-ask hotkey (registered through dioxus-desktop's shortcut manager, same crate version).
+global-hotkey = "0.7"
 
 # Browser panel (src/browser): native dialogs and the WebView2 COM API behind wry.
-# The rest of the app: toasts, taskbar flashing, the window screenshot.
+# The rest of the app: toasts and their Start-menu identity, taskbar flashing, the window screenshot,
+# the selection copy of the quick-ask hotkey.
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
 webview2-com = "0.38"
+windows-core = "0.61"
 windows = { version = "0.61", features = [
+  "Data_Xml_Dom",
+  "Foundation",
+  "UI_Notifications",
   "Win32_Foundation",
+  "Win32_Storage_EnhancedStorage",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_DataExchange",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
+  "Win32_System_Registry",
+  "Win32_System_Variant",
+  "Win32_UI_Notifications",
+  "Win32_UI_Shell_PropertiesSystem",
   "Win32_Graphics_Gdi",
   "Win32_Storage_Xps",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
-tauri-winrt-notification = "0.7"

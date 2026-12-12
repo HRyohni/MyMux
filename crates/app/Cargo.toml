@@ -39,8 +39,6 @@ sha2 = "0.10"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # The quick-ask hotkey (registered through dioxus-desktop's shortcut manager, same crate version).
 global-hotkey = "0.7"
-# Integrated terminal (ConPTY on Windows).
-portable-pty = "0.9"
 
 # Browser panel (src/browser): native dialogs and the WebView2 COM API behind wry.
 # The rest of the app: toasts and their Start-menu identity, taskbar flashing, the window screenshot,

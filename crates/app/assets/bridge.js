@@ -106,7 +106,12 @@
   document.addEventListener('click', caret)
 
   window.mymuxUi = {
-    autosize(id) { const el = byId(id); if (el) autosize(el) },
+    // Called right after the value changed in Rust (a sent message clears it), before the page has
+    // the new value: measure again once it has, or the box stays as tall as the old text.
+    autosize(id) {
+      const run = () => { const el = byId(id); if (el) autosize(el) }
+      run(); setTimeout(run, 0); setTimeout(run, 60); setTimeout(run, 250)
+    },
     focus(id) { const el = byId(id); if (el) el.focus() },
     setCaret(id, pos) {
       const el = byId(id)

@@ -13,8 +13,7 @@ use super::message::{Message, MessageCtx};
 use super::login_card::LoginCard;
 use super::permission::PermissionCard;
 use super::selection_bubble::{Quote, SelectionBubble};
-use super::side_panel::{toggle_kanban, SidePanel, SideTab, SIDE_TABS, KANBAN_ICON};
-use super::terminal_panel::{bottom_visible, toggle_terminal, TerminalPanel, TERMS};
+use super::side_panel::SidePanel;
 use super::split::Split;
 use super::timeline::{Timeline, TimelineCtx};
 use super::tool_card::TodoList;
@@ -322,14 +321,8 @@ pub fn Chat(session_id: String, pane_id: String, #[props(default)] side: Option<
     let find_open = s.find_open;
     let viewing = side.is_some();
     let side_sid = side.clone().unwrap_or_else(|| sid.clone());
-    let side_cwd = STORE.read().sessions.get(&side_sid).map(|x| x.meta.cwd.clone()).unwrap_or_else(|| meta.cwd.clone());
     let browser_open = if viewing { STORE.read().sessions.get(&side_sid).is_some_and(|x| x.browser_open) } else { s.browser_open };
     let (s1, s2) = (sid.clone(), side_sid.clone());
-    let side_tab = SIDE_TABS.read().get(&side_sid).copied().unwrap_or_default();
-    let term_bottom = bottom_visible(&side_sid);
-    let term_on = term_bottom || (browser_open && side_tab == SideTab::Terminal && TERMS.read().get(&side_sid).is_some_and(|t| !t.tabs.is_empty()));
-    let kanban_on = browser_open && side_tab == SideTab::Kanban;
-    let (s3, s4, cwd3) = (side_sid.clone(), side_sid.clone(), side_cwd.clone());
     let back_to_lead = {
         let lead = side_sid.clone();
         move |_| {
@@ -502,18 +495,6 @@ pub fn Chat(session_id: String, pane_id: String, #[props(default)] side: Option<
                         Icon { svg: icons::SMARTPHONE, size: 15 }
                     }
                     button {
-                        class: if term_on { "{icon_btn} text-accent" } else { icon_btn.to_string() },
-                        title: t("Terminal u mapi razgovora"),
-                        onclick: move |_| toggle_terminal(&s3, &cwd3),
-                        Icon { svg: icons::TERMINAL, size: 15 }
-                    }
-                    button {
-                        class: if kanban_on { "{icon_btn} text-accent" } else { icon_btn.to_string() },
-                        title: t("Obsidian Kanban ploča projekta"),
-                        onclick: move |_| toggle_kanban(&s4),
-                        Icon { svg: KANBAN_ICON, size: 15 }
-                    }
-                    button {
                         class: if browser_open { "{icon_btn} text-accent" } else { icon_btn.to_string() },
                         title: t("Browser panel (Ctrl+B)"),
                         onclick: move |_| STORE.write().set_browser_open(&s2, !browser_open),
@@ -543,20 +524,8 @@ pub fn Chat(session_id: String, pane_id: String, #[props(default)] side: Option<
                         default_pct: 55.0,
                         min_a: 320.0,
                         min_b: 300.0,
-                        first: rsx! {
-                            Split {
-                                key_id: "term:{p5}",
-                                ids: ("chat".to_string(), "terminal".to_string()),
-                                vertical: true,
-                                default_pct: 62.0,
-                                min_a: 200.0,
-                                min_b: 120.0,
-                                first: chat_column,
-                                second: rsx! { TerminalPanel { key: "term-bottom-{side_sid}", session_id: side_sid.clone(), cwd: side_cwd.clone() } },
-                                show_second: term_bottom,
-                            }
-                        },
-                        second: rsx! { SidePanel { session_id: side_sid.clone(), cwd: side_cwd.clone() } },
+                        first: chat_column,
+                        second: rsx! { SidePanel { session_id: side_sid.clone() } },
                         show_second: browser_open,
                     }
             }

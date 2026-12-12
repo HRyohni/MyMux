@@ -125,7 +125,7 @@ fn handle_agent(ev: AgentEvent) {
         }
         AgentEvent::LoginResolved { session_id, request_id } => STORE.write().resolve_login(&session_id, &request_id),
         AgentEvent::Error { session_id, error } => STORE.write().add_info(&session_id, error, InfoLevel::Error),
-        // Claude uses the browser: show it, also when the side panel shows the terminal or the board.
+        // Claude uses the browser: show it, also when a lead's side panel shows the team.
         AgentEvent::BrowserActivity { session_id } => show_side(&session_id, SideTab::Browser),
         AgentEvent::Team { team, change } => super::team_panel::on_team(*team, change),
     }
@@ -348,7 +348,6 @@ fn handle_ui(msg: UiMsg) {
             if let Some(a) = crate::runtime::agent_opt() {
                 a.close_all();
             }
-            crate::terminal::kill_all();
             crate::updater::apply_staged(false);
             std::process::exit(0);
         }
@@ -714,7 +713,6 @@ pub fn App() -> Element {
                     if let Some(a) = crate::runtime::agent_opt() {
                         a.close_all();
                     }
-                    crate::terminal::kill_all();
                 }
                 _ => {}
             }

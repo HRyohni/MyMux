@@ -2,14 +2,31 @@
 name = "mymux-store"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+authors.workspace = true
 
 [dependencies]
 mymux-core.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# Settings files and transcripts are rewritten with their keys in the order they had.
+serde_json = { workspace = true, features = ["preserve_order"] }
 anyhow.workspace = true
 tokio.workspace = true
 uuid.workspace = true
 regex.workspace = true
 dirs.workspace = true
 base64.workspace = true
+url = "2"
+sha1 = "0.10"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+quick-xml = "0.42"
+calamine = { version = "0.40", features = ["dates"] }
+pulldown-cmark = { version = "0.12", default-features = false, features = ["html"] }
+aes-gcm = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory"] }
+
+[dev-dependencies]
+tempfile = "3"

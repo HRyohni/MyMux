@@ -5,6 +5,7 @@ pub mod documents;
 pub mod export;
 pub mod files;
 pub mod git;
+pub mod hunks;
 pub mod settings;
 pub mod transcripts;
 mod util;

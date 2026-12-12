@@ -78,7 +78,7 @@ fn repo_relative(root: &str, cwd: &str, paths: &[String]) -> HashSet<String> {
         .collect()
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Debug)]
 enum Mark {
     None,
     Some,
@@ -577,5 +577,31 @@ pub fn GitModal(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conversation_paths_relative_to_the_repository() {
+        let paths = vec!["C:\\work\\repo\\src\\a.rs".to_string(), "lib/b.rs".to_string(), "C:/elsewhere/c.rs".to_string()];
+        let got = repo_relative("C:/work/repo", "C:\\work\\repo\\crates", &paths);
+        let want: HashSet<String> = ["src/a.rs", "crates/lib/b.rs"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn kept_hunks_become_picks() {
+        let f = hunks::parse_diff("diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,1 +1,1 @@\n-a\n+b\n@@ -9,1 +9,1 @@\n-c\n+d\n").remove(0);
+        let untracked = FileDiff { path: "new.txt".into(), old_path: None, kind: FileKind::Untracked, header: vec![], hunks: vec![], whole: true };
+        let kept: HashSet<u64> = [f.hunks[1].key("f"), file_key(&untracked)].into_iter().collect();
+        let p = picks(&[f.clone(), untracked.clone()], &kept);
+        assert_eq!(p.len(), 2);
+        assert_eq!(p[0].hunks, [1]);
+        assert_eq!(p[1].file.path, "new.txt");
+        assert_eq!(mark_of(&f, &kept), Mark::Some);
+        assert_eq!(mark_of(&untracked, &kept), Mark::All);
     }
 }
